@@ -22,7 +22,7 @@
 //event arrived; false when eos / input EOS ended the wait first.
 bool dec_wait_first_event(nvmpi_dec_ctx* ctx, NvmpiTimer& tm)
 {
-    NvVideoDecoder *dec = ctx->dec;
+
     struct v4l2_event v4l2Event;
     memset(&v4l2Event, 0, sizeof(v4l2Event));
     int ret;
@@ -41,19 +41,8 @@ bool dec_wait_first_event(nvmpi_dec_ctx* ctx, NvmpiTimer& tm)
     do
     {
         /* Refer ioctl VIDIOC_DQEVENT */
-        ret = dec->dqEvent(v4l2Event, EVENT_POLL_MS);
-        if (ret < 0)
-        {
-            if (errno == EAGAIN)
-            {
-                continue;
-            }
-            else
-            {
-               ctx->failCapture("DQEVENT");
-            }
-        }
-        if (v4l2Event.type == V4L2_EVENT_RESOLUTION_CHANGE)
+        ret = ctx->pollEvent(v4l2Event, EVENT_POLL_MS);
+        if (ret == 0 && v4l2Event.type == V4L2_EVENT_RESOLUTION_CHANGE)
             got_resolution_change = true;
     }
     while (!got_resolution_change && !ctx->eos.load() && !ctx->input_eos.load());
@@ -94,7 +83,7 @@ bool dec_wait_first_event(nvmpi_dec_ctx* ctx, NvmpiTimer& tm)
             std::chrono::steady_clock::now() + std::chrono::milliseconds(RACE_GUARD_MS);
         while (!got_resolution_change && !ctx->eos.load() &&
                std::chrono::steady_clock::now() < deadline) {
-            ret = dec->dqEvent(v4l2Event, EVENT_POLL_MS);
+            ret = ctx->pollEvent(v4l2Event, EVENT_POLL_MS);
             if (ret == 0 && v4l2Event.type == V4L2_EVENT_RESOLUTION_CHANGE)
                 got_resolution_change = true;
         }

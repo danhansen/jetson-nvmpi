@@ -122,6 +122,14 @@ struct nvmpi_dec_ctx : nvmpictx
 			eos.store(true);
 		}
 	}
+	// No event yet and an interrupted poll are transient. All three event
+	// wait sites share this contract, including EOS drain and backpressure.
+	int pollEvent(v4l2_event &event, uint32_t wait_ms) {
+		int ret = dec->dqEvent(event, wait_ms);
+		if (ret < 0 && errno != EAGAIN && errno != EINTR)
+			failCapture("DQEVENT");
+		return ret;
+	}
 	int emptyResult() const { return capture_failed.load() ? NVMPI_ERR_DEVICE : -1; }
 	/* Input side finished: the caller queued the zero-sized EOS marker. The
 	 * capture thread keeps dequeuing until the driver flags the last buffer

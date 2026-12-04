@@ -211,6 +211,8 @@ int mock_do_event(struct mock_ctx *ctx, unsigned long req, void *arg)
             /* The Tegra driver reports "no event" as EAGAIN, which
              * NvV4l2Element::dqEvent retries until its timeout. */
             ret = EAGAIN;
+        } else if (mock_fault_hit(MFP_DQEVENT)) {
+            ret = EIO;
         } else {
             *(struct v4l2_event *)arg = ctx->events[ctx->ev_head];
             ctx->ev_head = (ctx->ev_head + 1) % MOCK_MAX_EVENTS;

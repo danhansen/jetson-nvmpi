@@ -137,6 +137,7 @@ int nvmpi_decoder_get_frame(nvmpictx* h, nvFrame* frame, bool wait)
 	if (ret == 0)
 	{
 		ret = copyNvBufToFrame(g, slot->fb, frame);
+		if (ret == NVMPI_ERR_DEVICE) ctx->failCapture("CPU surface access");
 		/* Set even when the map failed (documented, unchanged since 4.x). */
 		frame->timestamp = slot->fb->timestamp;
 	}
@@ -191,6 +192,7 @@ int nvmpi_decoder_get_frame2(nvmpictx* h, nvFrame* frame, bool wait)
 	}
 
 	ret = copyNvBufToFrame(g, slot->fb, frame);
+	if (ret == NVMPI_ERR_DEVICE) ctx->failCapture("CPU surface access");
 	if (ret == 0)
 	{
 		nvmpi_frame_report(frame, &gm, ctx->out_pixfmt);

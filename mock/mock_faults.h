@@ -13,6 +13,7 @@
  *
  * What counts as "a call" is fixed per point so N is deterministic even when
  * the application polls:
+ *   dqevent   a DQEVENT with a pending event, returns EIO without consuming it
  *   dqbuf     a DQBUF that WOULD succeed (a buffer is ready); the buffer stays
  *             queued for the application when the fault fires
  *   qbuf      a QBUF that passed validation
@@ -44,6 +45,7 @@ enum mock_fault_pt {
     MFP_ALLOC,
     MFP_OPEN,
     MFP_ENUMFMT,
+    MFP_DQEVENT,
     MFP_COUNT
 };
 

@@ -100,8 +100,7 @@ void dec_capture_loop_fcn(void *arg)
 		NvBuffer *dec_buffer;
 
 		// Check for Resolution change again.
-		ret = dec->dqEvent(v4l2Event, false);
-		if (ret < 0 && errno != EAGAIN && errno != EINTR) { ctx->failCapture("DQEVENT"); break; }
+		ret = ctx->pollEvent(v4l2Event, 0);
 		if (ret == 0)
 		{
 			switch (v4l2Event.type)
@@ -236,7 +235,7 @@ void dec_capture_loop_fcn(void *arg)
 							 * (0 ms, non-blocking). Only this thread dequeues
 							 * events, so each is consumed exactly once. Other
 							 * event types are ignored, as in the outer loop. */
-							if (dec->dqEvent(v4l2Event, false) == 0 &&
+							if (ctx->pollEvent(v4l2Event, 0) == 0 &&
 							    v4l2Event.type == V4L2_EVENT_RESOLUTION_CHANGE)
 							{
 								/* The held old-size CAPTURE buffer is dropped
