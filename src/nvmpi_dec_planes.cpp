@@ -144,7 +144,7 @@ NvBufferColorFormat nvmpi_dec_dest_format(NvBufferColorFormat capture_cf, nvPixF
 //NV12 DMA buffers sized to the coded resolution, REQBUFS them as
 //V4L2_MEMORY_DMABUF, start streaming and enqueue every buffer so the
 //decoder can start writing. Called from the capture thread only.
-void nvmpi_dec_ctx::initDecoderCapturePlane(v4l2_format &format)
+bool nvmpi_dec_ctx::initDecoderCapturePlane(v4l2_format &format)
 {
 	int ret=0;
 	int32_t minimumDecoderCaptureBuffers;
@@ -152,17 +152,32 @@ void nvmpi_dec_ctx::initDecoderCapturePlane(v4l2_format &format)
 	memset(&cParams, 0, sizeof(cParams));
 
 	ret=dec->setCapturePlaneFormat(format.fmt.pix_mp.pixelformat,format.fmt.pix_mp.width,format.fmt.pix_mp.height);
-	TEST_ERROR(ret < 0, "Error in setting decoder capture plane format", ret);
+	if (ret < 0) return false;
 
-	dec->getMinimumCapturePlaneBuffers(minimumDecoderCaptureBuffers);
-	TEST_ERROR(ret < 0, "Error while getting value of minimum capture plane buffers",ret);
+	ret = dec->getMinimumCapturePlaneBuffers(minimumDecoderCaptureBuffers);
+	if (ret < 0 || minimumDecoderCaptureBuffers <= 0 || minimumDecoderCaptureBuffers > MAX_BUFFERS - 5) return false;
 
 	/* Request (min + extra) buffers, export and map buffers. */
 	numberCaptureBuffers = minimumDecoderCaptureBuffers + 5;
 
 	//Block-linear layout matches what the hw decoder writes natively; the
 	//buffers are converted to pitch-linear later by the VIC transform.
-	cParams.colorFormat = getNvColorFormatFromV4l2Format(format, out_pixfmt == NV_PIX_P010);
+	switch (format.fmt.pix_mp.pixelformat) {
+	case V4L2_PIX_FMT_NV12M:
+		cParams.colorFormat = getNvColorFormatFromV4l2Format(format, false); break;
+#ifdef WITH_NVUTILS
+	case V4L2_PIX_FMT_P010M:
+		cParams.colorFormat = getNvColorFormatFromV4l2Format(format, true); break;
+	case V4L2_PIX_FMT_NV24M:
+		cParams.colorFormat = NVBUF_COLOR_FORMAT_NV24; break;
+	case V4L2_PIX_FMT_NV24_10LE:
+		cParams.colorFormat = NVBUF_COLOR_FORMAT_NV24_10LE; break;
+#endif
+	default:
+		NVMPI_LOG(NVMPI_LOG_ERROR, "Unsupported capture format %#x", format.fmt.pix_mp.pixelformat);
+		numberCaptureBuffers = 0;
+		return false;
+	}
 	//remembered for the destination pool (same colorimetry/range, #163)
 	capture_cf = cParams.colorFormat;
 	cParams.width = coded_width;
@@ -179,7 +194,7 @@ void nvmpi_dec_ctx::initDecoderCapturePlane(v4l2_format &format)
 		NVMPI_LOG(NVMPI_LOG_ERROR, "Failed to create capture-plane buffers (code=%d)", ret);
 		/* nvmpi_alloc_surfaces is all-or-nothing — no partial cleanup needed. */
 		numberCaptureBuffers = 0;
-		return;
+		return false;
 	}
 	for (int index = 0; index < numberCaptureBuffers; index++)
 	{
@@ -195,7 +210,7 @@ void nvmpi_dec_ctx::initDecoderCapturePlane(v4l2_format &format)
 				dmaBufferFileDescriptor[j] = -1;
 			}
 			numberCaptureBuffers = 0;
-			return;
+			return false;
 		}
 	}
 #else
@@ -216,21 +231,15 @@ void nvmpi_dec_ctx::initDecoderCapturePlane(v4l2_format &format)
 				dmaBufferFileDescriptor[j] = -1;
 			}
 			numberCaptureBuffers = 0;
-			return;
+			return false;
 		}
 	}
 #endif
 
-    /* Request buffers on decoder capture plane. Refer ioctl VIDIOC_REQBUFS */
-	dec->capture_plane.reqbufs(V4L2_MEMORY_DMABUF, numberCaptureBuffers);
-	TEST_ERROR(ret < 0, "Error in decoder capture plane streamon", ret);
-
-    /* Decoder capture plane STREAMON. Refer ioctl VIDIOC_STREAMON */
-	dec->capture_plane.setStreamStatus(true);
-	TEST_ERROR(ret < 0, "Error in decoder capture plane streamon", ret);
-
-	/* Enqueue all the empty decoder capture plane buffers. */
-	requeueDecoderCapturePlane();
+	if (dec->capture_plane.reqbufs(V4L2_MEMORY_DMABUF, numberCaptureBuffers) < 0 ||
+	    dec->capture_plane.setStreamStatus(true) < 0)
+		return false;
+	return requeueDecoderCapturePlane() == 0;
 }
 
 //Enqueue every CAPTURE-plane buffer to the decoder (all of them are empty:

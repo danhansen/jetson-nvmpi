@@ -113,12 +113,12 @@ void respondToResolutionEvent(v4l2_format &format, v4l2_crop &crop,nvmpi_dec_ctx
        This may change after resolution change event.
        Refer ioctl VIDIOC_G_FMT */
 	ret = ctx->dec->capture_plane.getFormat(format);
-	TEST_ERROR(ret < 0, "Error: Could not get format from decoder capture plane", ret);
+	if (ret < 0) { ctx->eos.store(true); return; }
 
     /* Get the display resolution from the decoder.
        Refer ioctl VIDIOC_G_CROP */
 	ret = ctx->dec->capture_plane.getCrop(crop);
-	TEST_ERROR(ret < 0, "Error: Could not get crop from decoder capture plane", ret);
+	if (ret < 0) { ctx->eos.store(true); return; }
 
 	//output resolution = resize target if requested, else stream resolution
 	ctx->coded_width = crop.c.width;
@@ -131,7 +131,7 @@ void respondToResolutionEvent(v4l2_format &format, v4l2_crop &crop,nvmpi_dec_ctx
 	bool hadCapture = ctx->numberCaptureBuffers > 0;
 #endif
 	ctx->deinitDecoderCapturePlane();
-	ctx->initDecoderCapturePlane(format);
+	if (!ctx->initDecoderCapturePlane(format)) { ctx->eos.store(true); return; }
 
 	/* override default seesion. Without overriding session we wil
 	   get seg. fault if decoding in forked process*/

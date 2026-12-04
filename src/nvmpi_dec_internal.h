@@ -221,7 +221,7 @@ struct nvmpi_dec_ctx : nvmpictx
 	void updateBufferTransformParams();
 
 	//allocate CAPTURE-plane DMA buffers, REQBUFS/STREAMON, enqueue them all
-	void initDecoderCapturePlane(v4l2_format &format);
+	bool initDecoderCapturePlane(v4l2_format &format);
 	//re-queue every (empty) CAPTURE buffer; 0 or -1
 	int requeueDecoderCapturePlane();
 	/* deinitPlane unmaps the buffers and calls REQBUFS with count 0 */
