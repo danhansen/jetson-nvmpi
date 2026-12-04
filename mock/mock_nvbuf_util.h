@@ -63,9 +63,15 @@ static inline int mock_fmt_info(int cf, struct mock_plane_fmt *f)
         *f = (struct mock_plane_fmt){3, {1, 2, 2}, {1, 2, 2}, {1, 1, 1}};
         return 0;
     case NVBUF_COLOR_FORMAT_NV24:
+    case NVBUF_COLOR_FORMAT_NV24_ER:
+    case NVBUF_COLOR_FORMAT_NV24_709:
+    case NVBUF_COLOR_FORMAT_NV24_709_ER:
         *f = (struct mock_plane_fmt){2, {1, 1}, {1, 1}, {1, 2}};
         return 0;
     case NVBUF_COLOR_FORMAT_NV24_10LE:
+    case NVBUF_COLOR_FORMAT_NV24_10LE_709:
+    case NVBUF_COLOR_FORMAT_NV24_10LE_709_ER:
+    case NVBUF_COLOR_FORMAT_NV24_10LE_2020:
         *f = (struct mock_plane_fmt){2, {1, 1}, {1, 1}, {2, 4}};
         return 0;
     case NVBUF_COLOR_FORMAT_YUV444:
@@ -147,6 +153,24 @@ static inline int mock_plane_win(const NvBufSurfaceParams *p, uint32_t pl,
     return 0;
 }
 
+/* 8-bit 4:2:0 semi-planar (NV12 and its colour-range variants: same bytes)
+ * and planar (I420 family) share the luma plane and differ only in chroma
+ * packing. The colour-range tags are metadata; no pixel maths is modelled. */
+static inline int mock_is_nv12(int cf)
+{
+    return cf == NVBUF_COLOR_FORMAT_NV12 || cf == NVBUF_COLOR_FORMAT_NV12_ER ||
+           cf == NVBUF_COLOR_FORMAT_NV12_709 ||
+           cf == NVBUF_COLOR_FORMAT_NV12_709_ER ||
+           cf == NVBUF_COLOR_FORMAT_NV12_2020;
+}
+
+static inline int mock_is_p010(int cf)
+{
+    return cf == NVBUF_COLOR_FORMAT_NV12_10LE || cf == NVBUF_COLOR_FORMAT_NV12_10LE_ER ||
+           cf == NVBUF_COLOR_FORMAT_NV12_10LE_709 || cf == NVBUF_COLOR_FORMAT_NV12_10LE_709_ER ||
+           cf == NVBUF_COLOR_FORMAT_NV12_10LE_2020;
+}
+
 /* Copy window sr of plane spl of s into window dr of plane dpl of d,
  * nearest-neighbour scaled when the window sizes differ. Same bytes per
  * pixel required. Returns 0 or -1. */
@@ -156,12 +180,14 @@ static inline int mock_copy_plane(const NvBufSurfaceParams *s, uint32_t spl,
                                   const struct mock_rect *dr)
 {
     uint32_t bpp = s->planeParams.bytesPerPix[spl];
+    uint32_t dbpp = d->planeParams.bytesPerPix[dpl];
+    int widen = mock_is_nv12(s->colorFormat) && mock_is_p010(d->colorFormat) && dbpp == 2 * bpp;
     uint32_t sw[4], dw[4];
     uint32_t y, x;
     int st, dt;
     unsigned char *sm, *dm;
 
-    if (bpp == 0 || bpp != d->planeParams.bytesPerPix[dpl] ||
+    if (bpp == 0 || (!widen && bpp != dbpp) ||
         mock_plane_win(s, spl, sr, sw) < 0 ||
         mock_plane_win(d, dpl, dr, dw) < 0)
         return -1;
@@ -176,8 +202,20 @@ static inline int mock_copy_plane(const NvBufSurfaceParams *s, uint32_t spl,
         const unsigned char *srow = sm + (uint64_t)(sw[1] + y * sw[3] / dw[3]) *
             s->planeParams.pitch[spl] + (uint64_t)sw[0] * bpp;
         unsigned char *drow = dm + (uint64_t)(dw[1] + y) *
-            d->planeParams.pitch[dpl] + (uint64_t)dw[0] * bpp;
+            d->planeParams.pitch[dpl] + (uint64_t)dw[0] * dbpp;
 
+        if (widen) {
+            // P010 stores ten-bit samples in the high bits of LE16. An
+            // eight-bit input shifted by two bits becomes [0, sample].
+            for (x = 0; x < dw[2]; x++) {
+                const unsigned char *src = srow + (size_t)(x * sw[2] / dw[2]) * bpp;
+                for (uint32_t k = 0; k < bpp; k++) {
+                    drow[(size_t)x * dbpp + 2*k] = 0;
+                    drow[(size_t)x * dbpp + 2*k+1] = src[k];
+                }
+            }
+            continue;
+        }
         if (sw[2] == dw[2]) {
             memcpy(drow, srow, (size_t)dw[2] * bpp);
             continue;
@@ -189,17 +227,6 @@ static inline int mock_copy_plane(const NvBufSurfaceParams *s, uint32_t spl,
     mock_plane_release(s, spl, sm, st);
     mock_plane_release(d, dpl, dm, dt);
     return 0;
-}
-
-/* 8-bit 4:2:0 semi-planar (NV12 and its colour-range variants: same bytes)
- * and planar (I420 family) share the luma plane and differ only in chroma
- * packing. The colour-range tags are metadata; no pixel maths is modelled. */
-static inline int mock_is_nv12(int cf)
-{
-    return cf == NVBUF_COLOR_FORMAT_NV12 || cf == NVBUF_COLOR_FORMAT_NV12_ER ||
-           cf == NVBUF_COLOR_FORMAT_NV12_709 ||
-           cf == NVBUF_COLOR_FORMAT_NV12_709_ER ||
-           cf == NVBUF_COLOR_FORMAT_NV12_2020;
 }
 
 static inline int mock_is_i420(int cf)

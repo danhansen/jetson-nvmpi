@@ -39,6 +39,7 @@
 int nvmpi_decoder_put_packet(nvmpictx* h,nvPacket* packet)
 {
 	nvmpi_dec_ctx* ctx = static_cast<nvmpi_dec_ctx*>(h);
+	if (ctx->capture_failed.load()) return NVMPI_ERR_DEVICE;
 	int ret;
 	struct v4l2_buffer v4l2_buf;
 	struct v4l2_plane planes[MAX_PLANES];
@@ -73,11 +74,15 @@ int nvmpi_decoder_put_packet(nvmpictx* h,nvPacket* packet)
 	}
 	else
 	{
-		ret = ctx->dec->output_plane.dqBuffer(v4l2_buf, &nvBuffer, NULL, -1);
+		do {
+			ret = ctx->dec->output_plane.dqBuffer(v4l2_buf, &nvBuffer, NULL, 0);
+			if (ret >= 0 || errno != EAGAIN || ctx->eos.load()) break;
+			usleep(1000);
+		} while (!ctx->capture_failed.load());
 		if (ret < 0)
 		{
 			NVMPI_LOG(NVMPI_LOG_ERROR, "Error DQing buffer at output plane");
-			return -1;
+			return ctx->emptyResult();
 		}
 	}
 
@@ -98,7 +103,7 @@ int nvmpi_decoder_put_packet(nvmpictx* h,nvPacket* packet)
 	{
 		NVMPI_LOG(NVMPI_LOG_ERROR, "Error Qing buffer at output plane");
 		ctx->index--;
-		return -2;
+		return ctx->capture_failed.load() ? NVMPI_ERR_DEVICE : -2;
 	}
 
 	/* Count BEFORE the input_eos store below: the capture thread's race guard
@@ -135,13 +140,21 @@ int copyNvBufToFrame(const dec_gen* g, nvmpi_frame_buffer *nvmpiBuf, nvFrame* fr
 #ifdef WITH_NVUTILS
 		NvBufSurface *nvbuf_surf = nvmpiBuf->dst_dma_surface;
 		ret = NvBufSurfaceMap(nvbuf_surf, 0, plane, NVBUF_MAP_READ_WRITE);
-		NvBufSurfaceSyncForCpu (nvbuf_surf, 0, plane);
+		if (ret != 0) return NVMPI_ERR_DEVICE;
+		if (NvBufSurfaceSyncForCpu(nvbuf_surf, 0, plane) != 0) {
+			NvBufSurfaceUnMap(nvbuf_surf, 0, plane);
+			return NVMPI_ERR_DEVICE;
+		}
 		dataSrc = (char *)nvbuf_surf->surfaceList[0].mappedAddr.addr[plane];
 #else
 		int dmabuf_fd = nvmpiBuf->dst_dma_fd;
 		void *psrc_data;
 		ret = NvBufferMemMap(dmabuf_fd, plane, NvBufferMem_Read_Write, &psrc_data);
-		NvBufferMemSyncForCpu(dmabuf_fd, plane, &psrc_data);
+		if (ret != 0) return NVMPI_ERR_DEVICE;
+		if (NvBufferMemSyncForCpu(dmabuf_fd, plane, &psrc_data) != 0) {
+			NvBufferMemUnMap(dmabuf_fd, plane, &psrc_data);
+			return NVMPI_ERR_DEVICE;
+		}
 		dataSrc = (char *)psrc_data;
 #endif
 		if(ret != 0)

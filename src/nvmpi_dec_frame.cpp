@@ -122,7 +122,7 @@ int nvmpi_decoder_get_frame(nvmpictx* h, nvFrame* frame, bool wait)
 		return NVMPI_ERR_INVAL;
 
 	dec_slot* slot = dec_next_slot(ctx, wait);
-	if (!slot) return -1;
+	if (!slot) return ctx->emptyResult();
 
 	const dec_gen *g = slot->self.get();
 	const nvmpi_frame_geom gm = dec_geom(g);
@@ -176,7 +176,7 @@ int nvmpi_decoder_get_frame2(nvmpictx* h, nvFrame* frame, bool wait)
 			return NVMPI_ERR_INVAL;
 
 	dec_slot* slot = dec_next_slot(ctx, wait);
-	if (!slot) return -1;
+	if (!slot) return ctx->emptyResult();
 
 	const dec_gen *g = slot->self.get();
 	const nvmpi_frame_geom gm = dec_geom(g);

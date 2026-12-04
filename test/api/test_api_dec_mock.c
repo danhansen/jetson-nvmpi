@@ -283,6 +283,33 @@ static int fault_case(const struct tcase *t)
 #include "dec_mock_eos.h"
 #include "dec_mock_flush.h"
 
+/* After a fatal CAPTURE error, no retrieval API may report ordinary
+ * "no frame yet" or EOF. All should agree after already-returned frames. */
+static int terminal_capture_error(void)
+{
+    nvmpictx *c = create(0, 0, 4);
+    uint8_t au[4096], y[320*240], uv[320*240/2];
+    nvFrame fr = {0};
+    struct fd2b b;
+    int w, h;
+    REQUIRE(c);
+    REQUIRE(put(c, au, fx_idr(au, 320, 240), 1) == 0);
+    REQUIRE(take(c, 320, 240, 1, NULL) == 0);
+    REQUIRE(put(c, au, fx_pslice(au), 2) == 0);
+    REQUIRE(take(c, 320, 240, 2, NULL) == NVMPI_ERR_DEVICE);
+    fr.payload[0] = y; fr.payload[1] = uv;
+    fr.linesize[0] = fr.linesize[1] = 320;
+    fr.payload_size[0] = sizeof(y); fr.payload_size[1] = sizeof(uv);
+    REQUIRE(nvmpi_decoder_get_frame2(c, &fr, false) == NVMPI_ERR_DEVICE);
+    REQUIRE(take_fd(c, &w, &h) == NVMPI_ERR_DEVICE);
+    REQUIRE(fd2_take(c, &b) == NVMPI_ERR_DEVICE);
+    REQUIRE(b.rel == NULL);
+    REQUIRE(put(c, au, fx_pslice(au), 3) == NVMPI_ERR_DEVICE);
+    REQUIRE(nvmpi_decoder_flush(c) == NVMPI_ERR_DEVICE);
+    REQUIRE(nvmpi_decoder_close(c) == 0);
+    return 0;
+}
+
 static const struct tcase k_cases[] = {
     { "decode_plain", NULL, decode_plain, 0, 0 },
     { "decode_hint", NULL, decode_hint, 0, 0 },
@@ -351,6 +378,7 @@ static const struct tcase k_cases[] = {
     { "flush_event_then_change", NULL, flush_event_then_change, 0, 0 },
     { "flush_event_prompt", NULL, flush_event_prompt, 0, 0 },
     /* fault matrix: fn == NULL -> fault_case() */
+    { "terminal_capture_error", "dqbuf@2", terminal_capture_error, 0, 1 },
     { "fault_none_control", "dqbuf@9999", NULL, 0, 0 },
     { "fault_dqbuf@1", "dqbuf@1", NULL, 0, 1 },
     { "fault_dqbuf@3", "dqbuf@3", NULL, 0, 1 },

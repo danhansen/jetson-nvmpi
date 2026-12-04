@@ -50,8 +50,7 @@ bool dec_wait_first_event(nvmpi_dec_ctx* ctx, NvmpiTimer& tm)
             }
             else
             {
-               ERROR_MSG("Error in dequeueing decoder event");
-               ctx->eos.store(true);
+               ctx->failCapture("DQEVENT");
             }
         }
         if (v4l2Event.type == V4L2_EVENT_RESOLUTION_CHANGE)
@@ -113,12 +112,12 @@ void respondToResolutionEvent(v4l2_format &format, v4l2_crop &crop,nvmpi_dec_ctx
        This may change after resolution change event.
        Refer ioctl VIDIOC_G_FMT */
 	ret = ctx->dec->capture_plane.getFormat(format);
-	if (ret < 0) { ctx->eos.store(true); return; }
+	if (ret < 0) { ctx->failCapture("G_FMT"); return; }
 
     /* Get the display resolution from the decoder.
        Refer ioctl VIDIOC_G_CROP */
 	ret = ctx->dec->capture_plane.getCrop(crop);
-	if (ret < 0) { ctx->eos.store(true); return; }
+	if (ret < 0) { ctx->failCapture("G_CROP"); return; }
 
 	//output resolution = resize target if requested, else stream resolution
 	ctx->coded_width = crop.c.width;
@@ -130,8 +129,8 @@ void respondToResolutionEvent(v4l2_format &format, v4l2_crop &crop,nvmpi_dec_ctx
 #ifndef WITH_NVUTILS
 	bool hadCapture = ctx->numberCaptureBuffers > 0;
 #endif
-	ctx->deinitDecoderCapturePlane();
-	if (!ctx->initDecoderCapturePlane(format)) { ctx->eos.store(true); return; }
+	if (!ctx->deinitDecoderCapturePlane()) { ctx->failCapture("release capture queue"); return; }
+	if (!ctx->initDecoderCapturePlane(format)) { ctx->failCapture("configure capture plane"); return; }
 
 	/* override default seesion. Without overriding session we wil
 	   get seg. fault if decoding in forked process*/
@@ -173,6 +172,7 @@ void respondToResolutionEvent(v4l2_format &format, v4l2_crop &crop,nvmpi_dec_ctx
 	}
 
 	//reset buffer transformation params based on new resolution data
+	if (!ctx->gen || ctx->gen->slots.empty()) { ctx->failCapture("allocate output pool"); return; }
 	ctx->updateBufferTransformParams();
 
 	return;

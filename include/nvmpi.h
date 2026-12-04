@@ -39,6 +39,9 @@
  * created by the API family the function belongs to. Matches Linux EINVAL. */
 #define NVMPI_ERR_INVAL (-22)
 
+/* The decoder session failed. Close the handle; polling cannot recover it. */
+#define NVMPI_ERR_DEVICE (-5)
+
 /* The decoded frame does not fit the caller's buffers (nvmpi_decoder_get_frame2,
  * nvmpi_decoder_get_frame, nvmpi_jpeg_decoder_get_frame). Nothing was written
  * into the caller's planes. See nvmpi_decoder_get_frame2 for the recovery. */

@@ -33,20 +33,27 @@
 int nvmpi_decoder_flush(nvmpictx* h)
 {
 	nvmpi_dec_ctx* ctx = static_cast<nvmpi_dec_ctx*>(h);
+	if (ctx->capture_failed.load()) return NVMPI_ERR_DEVICE;
+	bool stopped = true;
 	{
 		/* eos and STREAMOFF under the re-queue mutex, see its declaration. */
 		std::lock_guard<std::mutex> g(ctx->capture_requeue_mu);
 		ctx->eos.store(true);
-		ctx->dec->capture_plane.setStreamStatus(false);
+		if (ctx->dec->capture_plane.getStreamStatus())
+			stopped = ctx->dec->capture_plane.setStreamStatus(false) == 0;
 	}
 	if (ctx->dec_capture_loop.joinable())
 		ctx->dec_capture_loop.join();
+	if (ctx->capture_failed.load()) return NVMPI_ERR_DEVICE;
 	/* The thread may have restarted the plane (resolution event handled
 	 * while we stopped it): stop it again so every buffer is ours. */
-	if (ctx->dec->capture_plane.getStreamStatus())
-		ctx->dec->capture_plane.setStreamStatus(false);
-
-	ctx->dec->output_plane.setStreamStatus(false);
+	if (ctx->dec->capture_plane.getStreamStatus() && ctx->dec->capture_plane.setStreamStatus(false) < 0)
+		stopped = false;
+	if (ctx->dec->output_plane.setStreamStatus(false) < 0 || !stopped) {
+		ctx->capture_failed.store(true);
+		NVMPI_LOG(NVMPI_LOG_ERROR, "flush: failed to quiesce decoder");
+		return NVMPI_ERR_DEVICE;
+	}
 
 	/* Filled-but-undelivered frames go back to the empty queue. The
 	 * generation stays current (flush keeps the pool); each slot still owns
@@ -70,7 +77,7 @@ int nvmpi_decoder_flush(nvmpictx* h)
 	ctx->framePool->reset();
 	ctx->index = 0;
 
-	ctx->dec->output_plane.setStreamStatus(true);
+	if (ctx->dec->output_plane.setStreamStatus(true) < 0) { ctx->failCapture("flush OUTPUT STREAMON"); return NVMPI_ERR_DEVICE; }
 
 	/* Thread joined: this thread owns the CAPTURE plane. A configured plane
 	 * (buffers allocated) was STREAMOFF'd above, which returned every
@@ -86,7 +93,9 @@ int nvmpi_decoder_flush(nvmpictx* h)
 		else
 		{
 			NVMPI_LOG(NVMPI_LOG_ERROR, "flush: could not re-arm the capture plane");
-			ctx->dec->capture_plane.setStreamStatus(false);
+			ctx->failCapture("flush capture rearm");
+			ctx->dec->abort();
+			return NVMPI_ERR_DEVICE;
 		}
 	}
 
@@ -135,7 +144,12 @@ int nvmpi_decoder_close(nvmpictx* h)
 	ctx->dec->output_plane.setStreamStatus(false);
 	ctx->dec->output_plane.deinitPlane();
 
-	ctx->deinitDecoderCapturePlane();
+	if (!ctx->deinitDecoderCapturePlane()) {
+		// Retain the DMA surfaces until device close releases its references.
+		delete ctx->dec;
+		ctx->dec = nullptr;
+		ctx->destroyCaptureSurfaces();
+	}
 
 	/* Retire the pool generation after the join (no capture thread holds a
 	 * slot) and the plane teardown: unborrowed buffers are destroyed now;

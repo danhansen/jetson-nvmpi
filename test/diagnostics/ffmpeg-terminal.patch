@@ -1,0 +1,93 @@
+--- a/libavcodec/dynlink_nvmpi.h
++++ b/libavcodec/dynlink_nvmpi.h
+@@ -49,6 +49,7 @@
+  * planes; width/height/type report the frame's size. get_frame2 holds the
+  * frame for the next call; the JPEG decoder drops the image (re-submit). */
+ #define NVMPI_ERR_FRAME_SIZE (-90)
++#define NVMPI_ERR_DEVICE (-5)
+ 
+ /* Opaque context handle.  Decoder and encoder each define their own
+  * internal struct; a handle must only be passed back to the API family
+--- a/libavcodec/nvmpi_dec.c
++++ b/libavcodec/nvmpi_dec.c
+@@ -106,6 +106,8 @@
+ 	AVClass *av_class;
+ 	AVFrame *bufFrame;     //pre-allocated frame the next decode copies into
+ 	AVPacket *pkt;         //input holder for ff_decode_get_packet(); empty between calls
++	int terminal_error_reported;
++	int flush_error_pending;
+ 	int draining;          //ff_decode_get_packet() hit EOF; cleared by flush
+ 	int eos_sent;          //EOS marker put to libnvmpi (once per stream); cleared by flush
+ 	/* pkt_dts hints for output frames: FIFO of the dts of every packet put,
+@@ -524,6 +526,7 @@
+ 		av_log(avctx, AV_LOG_ERROR,
+ 		       "nvmpi_decoder_put_packet failed (code=%d, packet=%d bytes).\n",
+ 		       res, size);
++		if (res == NVMPI_ERR_DEVICE) return AVERROR(EIO);
+ 		return (res == -3) ? AVERROR_INVALIDDATA : AVERROR_EXTERNAL;
+ 	}
+ 	return 0;
+@@ -640,7 +643,15 @@
+ static int nvmpi_receive_frame(AVCodecContext *avctx, AVFrame *frame)
+ {
+ 	nvmpiDecodeContext *c = avctx->priv_data;
+-	int ret = nvmpi_receive_frame_core(avctx, frame);
++	int ret;
++	if (c->flush_error_pending) {
++		c->flush_error_pending = 0;
++		c->terminal_error_reported = 1;
++		return AVERROR(EIO);
++	}
++	if (c->terminal_error_reported) return AVERROR_EOF;
++	ret = nvmpi_receive_frame_core(avctx, frame);
++	if (ret == AVERROR(EIO)) c->terminal_error_reported = 1;
+ 
+ 	if (ret == 0) {
+ 		//Packet had no pts (raw elementary stream): report none, so the
+@@ -662,7 +673,14 @@
+ {
+ 	nvmpiDecodeContext *nvmpi_context = avctx->priv_data;
+ 
+-	nvmpi_decoder_flush(nvmpi_context->ctx);
++	if (nvmpi_decoder_flush(nvmpi_context->ctx) < 0) {
++		// The flush callback is void. Surface the failure on receive
++		// instead of submitting parameter sets to an unusable session.
++		nvmpi_context->flush_error_pending = 1;
++		return;
++	}
++	nvmpi_context->terminal_error_reported = 0;
++	nvmpi_context->flush_error_pending = 0;
+ 
+ 	/* Seek/restart: input is live again. The packet holder is always
+ 	 * empty between receive_frame calls; unref is a defensive no-op. */
+--- a/libavcodec/nvmpi_dec_fd2.h
++++ b/libavcodec/nvmpi_dec_fd2.h
+@@ -66,6 +66,8 @@
+                    "(struct_size/handle mismatch).\n");
+             return AVERROR_EXTERNAL;
+         }
++        if (res == NVMPI_ERR_DEVICE)
++            return AVERROR(EIO);
+         if (res < 0)
+             return 1;   /* no frame (non-blocking), timeout or shutdown */
+ 
+@@ -167,6 +169,8 @@
+         res = nvmpi_decoder_get_frame_fd(ctx, &dmabuf_fd, &width, &height,
+                                          &pitch, &timestamp, &release,
+                                          &release_opaque, wait);
++        if (res == NVMPI_ERR_DEVICE)
++            return AVERROR(EIO);
+         if (res < 0)
+             return 1;
+ 
+--- a/libavcodec/nvmpi_dec_sw.h
++++ b/libavcodec/nvmpi_dec_sw.h
+@@ -241,6 +241,8 @@
+                "nvmpi_decoder_get_frame2 rejected its arguments.\n");
+         return AVERROR_EXTERNAL;
+     }
++    if (res == NVMPI_ERR_DEVICE)
++        return AVERROR(EIO);
+     if (res < 0)
+         return 1;   /* no decoded frame ready (or bounded wait timed out) */
+     /* res > 0: a frame was dequeued but the CPU map for the copy failed; the

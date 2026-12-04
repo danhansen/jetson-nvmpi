@@ -29,6 +29,28 @@ extern pthread_mutex_t nvmpi_transform_mutex;
 //reordering are delivered after the marker, until the driver flags the last
 //capture buffer (V4L2_BUF_FLAG_LAST) or the idle safety net fires.
 //Exits when ctx->eos is set (drain done, fatal error, or close()/flush()).
+static bool publish_picture(nvmpi_dec_ctx *ctx, dec_slot *slot, const v4l2_buffer &buf)
+{
+	int ret;
+	pthread_mutex_lock(&nvmpi_transform_mutex);
+#ifdef WITH_NVUTILS
+	ret = NvBufSurfTransformSetSessionParams(&ctx->session);
+	if (ret == 0)
+		ret = NvBufSurfTransform(ctx->dmaBufferSurface[buf.index], slot->fb->dst_dma_surface, &ctx->transform_params);
+#else
+	ret = NvBufferTransform(ctx->dmaBufferFileDescriptor[buf.index], slot->fb->dst_dma_fd, &ctx->transform_params);
+#endif
+	pthread_mutex_unlock(&nvmpi_transform_mutex);
+	if (ret != 0) {
+		dec_gen_release(std::move(slot->self), slot);
+		ctx->failCapture("surface transform");
+		return false;
+	}
+	slot->fb->timestamp = (unsigned long long)ctx->pts_map.decode(buf.timestamp);
+	ctx->framePool->qFilledBuf(slot);
+	return true;
+}
+
 void dec_capture_loop_fcn(void *arg)
 {
 	nvmpi_dec_ctx* ctx=(nvmpi_dec_ctx*)arg;
@@ -79,6 +101,7 @@ void dec_capture_loop_fcn(void *arg)
 
 		// Check for Resolution change again.
 		ret = dec->dqEvent(v4l2Event, false);
+		if (ret < 0 && errno != EAGAIN && errno != EINTR) { ctx->failCapture("DQEVENT"); break; }
 		if (ret == 0)
 		{
 			switch (v4l2Event.type)
@@ -153,8 +176,7 @@ void dec_capture_loop_fcn(void *arg)
 				}
 				else
 				{
-					ERROR_MSG("Error while calling dequeue at capture plane");
-					ctx->eos.store(true);
+					ctx->failCapture("DQBUF");
 				}
 				break;
 			}
@@ -171,114 +193,83 @@ void dec_capture_loop_fcn(void *arg)
 				break;
 			}
 
-			//point the buffer at the DMA fd it was queued with
-			dec_buffer->planes[0].fd = ctx->dmaBufferFileDescriptor[v4l2_buf.index];
+			if (!(v4l2_buf.flags & V4L2_BUF_FLAG_ERROR)) {
+				//point the buffer at the DMA fd it was queued with
+				dec_buffer->planes[0].fd = ctx->dmaBufferFileDescriptor[v4l2_buf.index];
 
-			//grab a free destination slot from the pool (non-blocking). The slot
-			//stays owned by this thread (its generation reference lives in
-			//slot->self) until it is queued as filled.
-			slot = ctx->framePool->dqEmptyBuf();
+				//grab a free destination slot from the pool (non-blocking). The slot
+				//stays owned by this thread (its generation reference lives in
+				//slot->self) until it is queued as filled.
+				slot = ctx->framePool->dqEmptyBuf();
 
-			if(slot)
-			{
-				/* hw transform: block-linear decoder output → pitch-linear
-			 * dst buffer, converting format and scaling as configured.
-			 * Lock the global transform mutex to prevent concurrent
-			 * NvBufSurfTransform calls from the filter thread (VIC/GPU
-			 * deadlock — see nvmpi_vic.cpp for rationale). */
-#ifdef WITH_NVUTILS
-				pthread_mutex_lock(&nvmpi_transform_mutex);
-				NvBufSurfTransformSetSessionParams(&(ctx->session));
-				ret = NvBufSurfTransform(ctx->dmaBufferSurface[v4l2_buf.index], slot->fb->dst_dma_surface, &(ctx->transform_params));
-				pthread_mutex_unlock(&nvmpi_transform_mutex);
-#else
-				pthread_mutex_lock(&nvmpi_transform_mutex);
-				ret = NvBufferTransform(dec_buffer->planes[0].fd, slot->fb->dst_dma_fd, &(ctx->transform_params));
-				pthread_mutex_unlock(&nvmpi_transform_mutex);
-#endif
-				TEST_ERROR(ret==-1, "Transform failed",ret);
-				//carry the pts through (V4L2 timeval -> original int64 microseconds)
-				slot->fb->timestamp = (unsigned long long)ctx->pts_map.decode(v4l2_buf.timestamp);
-
-				//hand the filled frame to the consumer (user thread)
-				ctx->framePool->qFilledBuf(slot);
-			}
-			else
-			{
-				/* Backpressure: the frame pool is exhausted because the
-				 * consumer (user thread calling nvmpi_decoder_get_frame)
-				 * hasn't returned a buffer yet. Block on the pool's
-				 * empty-queue CV (100 ms timeout) instead of the previous
-				 * 500 µs busy-spin — eliminates ~2000 wakeups/s while
-				 * back-pressured. The V4L2 capture buffer is held back
-				 * meanwhile, eventually stalling the decoder hardware.
-				 *
-				 * Events are serviced here too (#143). A single-threaded
-				 * caller only drains frames between put_packet calls, and
-				 * put_packet blocks until the decoder consumes an OUTPUT
-				 * buffer. The decoder holds every AU of a new stream size
-				 * until the capture plane is torn down and re-armed
-				 * (respondToResolutionEvent), which only this thread can
-				 * do. Waiting for a free slot while ignoring the pending
-				 * RESOLUTION_CHANGE deadlocked: caller in put_packet ->
-				 * decoder waiting for us -> us waiting for the caller to
-				 * drain. */
-				bool res_change_handled = false;
-				while(!ctx->eos.load())
+				if(slot)
 				{
-					slot = ctx->framePool->dqEmptyBuf(std::chrono::milliseconds(100));
-					if(!slot)
+					if (!publish_picture(ctx, slot, v4l2_buf)) break;
+				}
+				else
+				{
+					/* Backpressure: the frame pool is exhausted because the
+					 * consumer (user thread calling nvmpi_decoder_get_frame)
+					 * hasn't returned a buffer yet. Block on the pool's
+					 * empty-queue CV (100 ms timeout) instead of the previous
+					 * 500 µs busy-spin — eliminates ~2000 wakeups/s while
+					 * back-pressured. The V4L2 capture buffer is held back
+					 * meanwhile, eventually stalling the decoder hardware.
+					 *
+					 * Events are serviced here too (#143). A single-threaded
+					 * caller only drains frames between put_packet calls, and
+					 * put_packet blocks until the decoder consumes an OUTPUT
+					 * buffer. The decoder holds every AU of a new stream size
+					 * until the capture plane is torn down and re-armed
+					 * (respondToResolutionEvent), which only this thread can
+					 * do. Waiting for a free slot while ignoring the pending
+					 * RESOLUTION_CHANGE deadlocked: caller in put_packet ->
+					 * decoder waiting for us -> us waiting for the caller to
+					 * drain. */
+					bool res_change_handled = false;
+					while(!ctx->eos.load())
 					{
-						/* No slot within the slice: poll for the event
-						 * (0 ms, non-blocking). Only this thread dequeues
-						 * events, so each is consumed exactly once. Other
-						 * event types are ignored, as in the outer loop. */
-						if (dec->dqEvent(v4l2Event, false) == 0 &&
-						    v4l2Event.type == V4L2_EVENT_RESOLUTION_CHANGE)
+						slot = ctx->framePool->dqEmptyBuf(std::chrono::milliseconds(100));
+						if(!slot)
 						{
-							/* The held old-size CAPTURE buffer is dropped
-							 * without a transform and NOT re-queued:
-							 * respondToResolutionEvent does STREAMOFF +
-							 * REQBUFS(0) on the capture plane, the single
-							 * release point for it. Old-size frames still
-							 * waiting in the pool are discarded by
-							 * retireFramePool() in the same call anyway
-							 * (#137), so this adds no new kind of frame
-							 * loss. The decoder is re-armed afterwards,
-							 * which frees OUTPUT buffers for put_packet. */
-							NVMPI_LOG(NVMPI_LOG_INFO,
-							          "resolution change while back-pressured: dropping held CAPTURE buffer %d",
-							          v4l2_buf.index);
-							respondToResolutionEvent(v4l2Format, v4l2Crop, ctx);
-							res_change_handled = true;
+							/* No slot within the slice: poll for the event
+							 * (0 ms, non-blocking). Only this thread dequeues
+							 * events, so each is consumed exactly once. Other
+							 * event types are ignored, as in the outer loop. */
+							if (dec->dqEvent(v4l2Event, false) == 0 &&
+							    v4l2Event.type == V4L2_EVENT_RESOLUTION_CHANGE)
+							{
+								/* The held old-size CAPTURE buffer is dropped
+								 * without a transform and NOT re-queued:
+								 * respondToResolutionEvent does STREAMOFF +
+								 * REQBUFS(0) on the capture plane, the single
+								 * release point for it. Old-size frames still
+								 * waiting in the pool are discarded by
+								 * retireFramePool() in the same call anyway
+								 * (#137), so this adds no new kind of frame
+								 * loss. The decoder is re-armed afterwards,
+								 * which frees OUTPUT buffers for put_packet. */
+								NVMPI_LOG(NVMPI_LOG_INFO,
+								          "resolution change while back-pressured: dropping held CAPTURE buffer %d",
+								          v4l2_buf.index);
+								respondToResolutionEvent(v4l2Format, v4l2Crop, ctx);
+								res_change_handled = true;
+								break;
+							}
+							continue;
+						}
+						if(slot)
+						{
+							publish_picture(ctx, slot, v4l2_buf);
 							break;
 						}
-						continue;
 					}
-					if(slot)
-					{
-#ifdef WITH_NVUTILS
-						pthread_mutex_lock(&nvmpi_transform_mutex);
-						NvBufSurfTransformSetSessionParams(&(ctx->session));
-						ret = NvBufSurfTransform(ctx->dmaBufferSurface[v4l2_buf.index], slot->fb->dst_dma_surface, &(ctx->transform_params));
-						pthread_mutex_unlock(&nvmpi_transform_mutex);
-#else
-						pthread_mutex_lock(&nvmpi_transform_mutex);
-						ret = NvBufferTransform(dec_buffer->planes[0].fd, slot->fb->dst_dma_fd, &(ctx->transform_params));
-						pthread_mutex_unlock(&nvmpi_transform_mutex);
-#endif
-						TEST_ERROR(ret==-1, "Transform failed",ret);
-						slot->fb->timestamp = (unsigned long long)ctx->pts_map.decode(v4l2_buf.timestamp);
-
-						ctx->framePool->qFilledBuf(slot);
+					/* Change handled: the held buffer no longer exists in the
+					 * rebuilt capture plane, skip the re-queue below and go
+					 * back to the outer loop for the new stream. */
+					if (res_change_handled)
 						break;
-					}
 				}
-				/* Change handled: the held buffer no longer exists in the
-				 * rebuilt capture plane, skip the re-queue below and go
-				 * back to the outer loop for the new stream. */
-				if (res_change_handled)
-					break;
 			}
 
 			/* LAST buffer with a picture: it was emitted above and is the
@@ -310,7 +301,7 @@ void dec_capture_loop_fcn(void *arg)
 				NVMPI_LOG(NVMPI_LOG_ERROR,
 				          "capture loop: qBuffer failed for buffer %d, aborting",
 				          v4l2_buf.index);
-				ctx->eos.store(true);
+				ctx->failCapture("QBUF");
 				break;
 			}
 			/* Restart the idle clock: time spent back-pressured above is
@@ -320,6 +311,9 @@ void dec_capture_loop_fcn(void *arg)
 	}
 	/* Unblock any consumer waiting in dqFilledBuf(timeout) — all exit
 	 * paths converge here, so one shutdown() call covers every case. */
+	if (!ctx->eos.load() && dec->isInError()) ctx->failCapture("decoder error state");
 	ctx->framePool->shutdown();
+	if (ctx->capture_failed.load() && dec->abort() < 0)
+		NVMPI_LOG(NVMPI_LOG_ERROR, "Failed to stop decoder after capture error");
 	return;
 }

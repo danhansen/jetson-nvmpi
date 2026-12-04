@@ -5,6 +5,13 @@
 //plane to the matching NvBuffer NV12 color format variant (BT.601/709/2020,
 //standard vs extended luma range). Used when allocating the CAPTURE-plane
 //DMA buffers so the subsequent VIC transform interprets colors correctly.
+static bool capture_full_range(const v4l2_format &format)
+{
+	const auto &pix = format.fmt.pix_mp;
+	return pix.quantization == V4L2_QUANTIZATION_FULL_RANGE ||
+	       (pix.quantization == V4L2_QUANTIZATION_DEFAULT && pix.colorspace == V4L2_COLORSPACE_JPEG);
+}
+
 NvBufferColorFormat getNvColorFormatFromV4l2Format(v4l2_format &format, bool want_10bit)
 {
 #ifdef WITH_NVUTILS
@@ -16,13 +23,13 @@ NvBufferColorFormat getNvColorFormatFromV4l2Format(v4l2_format &format, bool wan
 		switch (format.fmt.pix_mp.colorspace)
 		{
 			case V4L2_COLORSPACE_REC709:
-				return (format.fmt.pix_mp.quantization == V4L2_QUANTIZATION_DEFAULT)
+				return (!capture_full_range(format))
 					? NvBufferColorFormat_NV12_10LE_709 : NvBufferColorFormat_NV12_10LE_709_ER;
 			case V4L2_COLORSPACE_BT2020:
 				return NvBufferColorFormat_NV12_10LE_2020;
 			case V4L2_COLORSPACE_SMPTE170M:
 			default:
-				return (format.fmt.pix_mp.quantization == V4L2_QUANTIZATION_DEFAULT)
+				return (!capture_full_range(format))
 					? NvBufferColorFormat_NV12_10LE : NvBufferColorFormat_NV12_10LE_ER;
 		}
 	}
@@ -33,7 +40,7 @@ NvBufferColorFormat getNvColorFormatFromV4l2Format(v4l2_format &format, bool wan
 	switch (format.fmt.pix_mp.colorspace)
 	{
 		case V4L2_COLORSPACE_SMPTE170M:
-			if (format.fmt.pix_mp.quantization == V4L2_QUANTIZATION_DEFAULT)
+			if (!capture_full_range(format))
 			{
 				// "Decoder colorspace ITU-R BT.601 with standard range luma (16-235)"
 				ret_cf = NvBufferColorFormat_NV12;
@@ -45,7 +52,7 @@ NvBufferColorFormat getNvColorFormatFromV4l2Format(v4l2_format &format, bool wan
 			}
 			break;
 		case V4L2_COLORSPACE_REC709:
-			if (format.fmt.pix_mp.quantization == V4L2_QUANTIZATION_DEFAULT)
+			if (!capture_full_range(format))
 			{
 				//"Decoder colorspace ITU-R BT.709 with standard range luma (16-235)";
 				ret_cf = NvBufferColorFormat_NV12_709;
@@ -63,7 +70,7 @@ NvBufferColorFormat getNvColorFormatFromV4l2Format(v4l2_format &format, bool wan
 			}
 			break;
 		default:
-			if (format.fmt.pix_mp.quantization == V4L2_QUANTIZATION_DEFAULT)
+			if (!capture_full_range(format))
 			{
 				//"Decoder colorspace ITU-R BT.601 with standard range luma (16-235)";
 				ret_cf = NvBufferColorFormat_NV12;
@@ -151,27 +158,53 @@ bool nvmpi_dec_ctx::initDecoderCapturePlane(v4l2_format &format)
 	NvBufferCreateParams cParams;
 	memset(&cParams, 0, sizeof(cParams));
 
+	const auto announced = format.fmt.pix_mp;
 	ret=dec->setCapturePlaneFormat(format.fmt.pix_mp.pixelformat,format.fmt.pix_mp.width,format.fmt.pix_mp.height);
 	if (ret < 0) return false;
 
 	ret = dec->getMinimumCapturePlaneBuffers(minimumDecoderCaptureBuffers);
 	if (ret < 0 || minimumDecoderCaptureBuffers <= 0 || minimumDecoderCaptureBuffers > MAX_BUFFERS - 5) return false;
 
+	// S_FMT can adjust its arguments. Read the accepted layout back before
+	// sizing imported surfaces; crop describes visible pixels, not DMA extents.
+	if (dec->capture_plane.getFormat(format) < 0 ||
+	    format.fmt.pix_mp.pixelformat != announced.pixelformat ||
+	    format.fmt.pix_mp.num_planes != announced.num_planes ||
+	    format.fmt.pix_mp.width != announced.width || format.fmt.pix_mp.height != announced.height ||
+	    !announced.width || !announced.height)
+		return false;
 	/* Request (min + extra) buffers, export and map buffers. */
 	numberCaptureBuffers = minimumDecoderCaptureBuffers + 5;
 
 	//Block-linear layout matches what the hw decoder writes natively; the
 	//buffers are converted to pitch-linear later by the VIC transform.
-	switch (format.fmt.pix_mp.pixelformat) {
+	const auto &pix = format.fmt.pix_mp;
+	v4l2_format color_format = format;
+	color_format.fmt.pix_mp = announced;
+	capture_cf = getNvColorFormatFromV4l2Format(color_format, false); // range and matrix for VIC output
+	const bool full = capture_full_range(color_format);
+	if (full && announced.colorspace == V4L2_COLORSPACE_BT2020) { numberCaptureBuffers = 0; return false; }
+	switch (pix.pixelformat) {
 	case V4L2_PIX_FMT_NV12M:
-		cParams.colorFormat = getNvColorFormatFromV4l2Format(format, false); break;
+		cParams.colorFormat = capture_cf; break;
 #ifdef WITH_NVUTILS
 	case V4L2_PIX_FMT_P010M:
-		cParams.colorFormat = getNvColorFormatFromV4l2Format(format, true); break;
+		cParams.colorFormat = getNvColorFormatFromV4l2Format(color_format, true); break;
 	case V4L2_PIX_FMT_NV24M:
-		cParams.colorFormat = NVBUF_COLOR_FORMAT_NV24; break;
+		if (announced.colorspace == V4L2_COLORSPACE_BT2020) { numberCaptureBuffers = 0; return false; }
+		cParams.colorFormat = announced.colorspace == V4L2_COLORSPACE_REC709 ?
+			(full ? NVBUF_COLOR_FORMAT_NV24_709_ER : NVBUF_COLOR_FORMAT_NV24_709) :
+			(full ? NVBUF_COLOR_FORMAT_NV24_ER : NVBUF_COLOR_FORMAT_NV24); break;
 	case V4L2_PIX_FMT_NV24_10LE:
-		cParams.colorFormat = NVBUF_COLOR_FORMAT_NV24_10LE; break;
+		if (full && announced.colorspace != V4L2_COLORSPACE_REC709) { numberCaptureBuffers = 0; return false; }
+		cParams.colorFormat = announced.colorspace == V4L2_COLORSPACE_REC709 ?
+			(full ? NVBUF_COLOR_FORMAT_NV24_10LE_709_ER : NVBUF_COLOR_FORMAT_NV24_10LE_709) :
+			announced.colorspace == V4L2_COLORSPACE_BT2020 ? NVBUF_COLOR_FORMAT_NV24_10LE_2020 : NVBUF_COLOR_FORMAT_NV24_10LE; break;
+	case V4L2_PIX_FMT_YUV420M:
+		cParams.colorFormat = nvmpi_dec_dest_format(capture_cf, NV_PIX_YUV420); break;
+	case V4L2_PIX_FMT_YUV422M:
+		if (full || announced.colorspace == V4L2_COLORSPACE_REC709 || announced.colorspace == V4L2_COLORSPACE_BT2020) { numberCaptureBuffers = 0; return false; }
+		cParams.colorFormat = NVBUF_COLOR_FORMAT_YUV422; break;
 #endif
 	default:
 		NVMPI_LOG(NVMPI_LOG_ERROR, "Unsupported capture format %#x", format.fmt.pix_mp.pixelformat);
@@ -179,11 +212,12 @@ bool nvmpi_dec_ctx::initDecoderCapturePlane(v4l2_format &format)
 		return false;
 	}
 	//remembered for the destination pool (same colorimetry/range, #163)
-	capture_cf = cParams.colorFormat;
-	cParams.width = coded_width;
-	cParams.height = coded_height;
+
+	cParams.width = pix.width;
+	cParams.height = pix.height;
 	cParams.layout = NvBufferLayout_BlockLinear;
 #ifdef WITH_NVUTILS
+	if (decoder_pixfmt == V4L2_PIX_FMT_MJPEG) cParams.layout = NVBUF_LAYOUT_PITCH;
 	cParams.memType = NVBUF_MEM_SURFACE_ARRAY;
 	cParams.memtag = NvBufSurfaceTag_VIDEO_DEC;
 
@@ -199,6 +233,18 @@ bool nvmpi_dec_ctx::initDecoderCapturePlane(v4l2_format &format)
 	for (int index = 0; index < numberCaptureBuffers; index++)
 	{
 		ret = NvBufSurfaceFromFd(dmaBufferFileDescriptor[index], (void**)(&(dmaBufferSurface[index])));
+		if (ret == 0 && dmaBufferSurface[index] && dmaBufferSurface[index]->surfaceList) {
+			const auto &surface = dmaBufferSurface[index]->surfaceList[0];
+			const auto &pp = surface.planeParams;
+			if (surface.colorFormat != cParams.colorFormat || pix.num_planes == 0 ||
+			    pp.num_planes != pix.num_planes || pp.num_planes > NVBUF_MAX_PLANES || pp.num_planes > VIDEO_MAX_PLANES)
+				ret = -1;
+			for (unsigned int j = 0; ret == 0 && j < pp.num_planes; ++j) {
+				if (pp.pitch[j] < pix.plane_fmt[j].bytesperline || pp.psize[j] < pix.plane_fmt[j].sizeimage ||
+				    pp.pitch[j] < announced.plane_fmt[j].bytesperline || pp.psize[j] < announced.plane_fmt[j].sizeimage)
+					ret = -1;
+			}
+		} else { ret = -1; }
 		if (ret < 0) {
 			NVMPI_LOG(NVMPI_LOG_ERROR,
 				  "Failed to get surface for buffer %d (code=%d); "
@@ -237,6 +283,8 @@ bool nvmpi_dec_ctx::initDecoderCapturePlane(v4l2_format &format)
 #endif
 
 	if (dec->capture_plane.reqbufs(V4L2_MEMORY_DMABUF, numberCaptureBuffers) < 0 ||
+	    dec->capture_plane.getNumBuffers() < (unsigned)minimumDecoderCaptureBuffers ||
+	    dec->capture_plane.getNumBuffers() > (unsigned)numberCaptureBuffers ||
 	    dec->capture_plane.setStreamStatus(true) < 0)
 		return false;
 	return requeueDecoderCapturePlane() == 0;
@@ -284,17 +332,23 @@ int nvmpi_dec_ctx::requeueDecoderCapturePlane()
 //Tear down the CAPTURE plane: STREAMOFF, unmap/release the V4L2 buffers
 //(deinitPlane issues REQBUFS with count 0) and destroy our DMA buffers.
 //Called on resolution change (before re-init) and from nvmpi_decoder_close.
-void nvmpi_dec_ctx::deinitDecoderCapturePlane()
+bool nvmpi_dec_ctx::deinitDecoderCapturePlane()
 {
 	if (numberCaptureBuffers == 0)
-		return;
+		return true;
 
-	int ret = 0;
-	dec->capture_plane.setStreamStatus(false);
+	if (dec->capture_plane.getStreamStatus() && dec->capture_plane.setStreamStatus(false) < 0) return false;
 	// bypass deinitPlane() — it calls waitForDQThread() which touches MMAPI
 	// DQ thread state the decoder never uses (we use std::thread instead);
 	// for DMABUF the only work deinitPlane() does beyond that is reqbufs(0)
-	dec->capture_plane.reqbufs(V4L2_MEMORY_DMABUF, 0);
+	if (dec->capture_plane.reqbufs(V4L2_MEMORY_DMABUF, 0) < 0) return false;
+	destroyCaptureSurfaces();
+	return true;
+}
+
+void nvmpi_dec_ctx::destroyCaptureSurfaces()
+{
+	int ret;
 	for (int index = 0; index < numberCaptureBuffers; index++)
 	{
 		if (dmaBufferFileDescriptor[index] >= 0)

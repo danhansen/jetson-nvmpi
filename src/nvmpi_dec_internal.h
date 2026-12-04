@@ -112,6 +112,17 @@ struct nvmpi_dec_ctx : nvmpictx
 	 * decoder can still hand out the frames it holds after the caller sent
 	 * EOS. Atomic: written by the capture, flush and close threads. */
 	std::atomic<bool> eos{false};
+	std::atomic<bool> capture_failed{false};
+	// Called on the capture thread. Stream-off at thread exit releases a
+	// producer blocked in output-plane DQBUF. The session must be recreated.
+	void failCapture(const char *operation) {
+		if (!eos.load()) {
+			capture_failed.store(true);
+			NVMPI_LOG(NVMPI_LOG_ERROR, "decoder capture failed: %s", operation);
+			eos.store(true);
+		}
+	}
+	int emptyResult() const { return capture_failed.load() ? NVMPI_ERR_DEVICE : -1; }
 	/* Input side finished: the caller queued the zero-sized EOS marker. The
 	 * capture thread keeps dequeuing until the driver flags the last buffer
 	 * (V4L2_BUF_FLAG_LAST), because frames still inside the decoder (reorder
@@ -225,7 +236,8 @@ struct nvmpi_dec_ctx : nvmpictx
 	//re-queue every (empty) CAPTURE buffer; 0 or -1
 	int requeueDecoderCapturePlane();
 	/* deinitPlane unmaps the buffers and calls REQBUFS with count 0 */
-	void deinitDecoderCapturePlane();
+	bool deinitDecoderCapturePlane();
+	void destroyCaptureSurfaces();
 };
 
 //Forward declarations

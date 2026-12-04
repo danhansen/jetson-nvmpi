@@ -366,8 +366,22 @@ static int dec_on_dq_empty(struct mock_ctx *ctx, int qi, struct v4l2_buffer *b)
     return 0;
 }
 
+/* A decoder reaffirms its announced CAPTURE format with S_FMT; the
+ * caller leaves per-plane details to the driver. Preserve the announced
+ * strides, capacities and colorimetry instead of generic whole-frame sizes. */
+static void dec_on_fmt(struct mock_ctx *ctx, int qi, struct v4l2_format *f)
+{
+    struct dec_model *m = ctx->model;
+    const struct v4l2_pix_format_mplane *announced = &ctx->q[MOCK_Q_CAPTURE].fmt.fmt.pix_mp;
+    if (qi == MOCK_Q_CAPTURE && m && m->announced &&
+        f->fmt.pix_mp.pixelformat == announced->pixelformat &&
+        f->fmt.pix_mp.width == announced->width && f->fmt.pix_mp.height == announced->height)
+        f->fmt.pix_mp = *announced;
+}
+
 const struct mock_ops mock_dec_ops = {
     .on_open = dec_on_open,
+    .on_fmt = dec_on_fmt,
     .on_close = dec_on_close,
     .on_qbuf = dec_on_qbuf,
     .on_streamon = dec_on_streamon,

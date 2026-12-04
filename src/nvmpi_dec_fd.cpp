@@ -78,7 +78,7 @@ static int dec_take_slot(nvmpi_dec_ctx *ctx, bool wait,
 	 * generation reference in slot->self. */
 	dec_slot* slot = dec_next_slot(ctx, wait);
 
-	if (!slot) return -1;
+	if (!slot) return ctx->emptyResult();
 
 	/* Allocate the cookie first so a failure can still hand the slot back
 	 * with its reference intact. Allocated here; freed in dec_fd_release() */
@@ -107,8 +107,8 @@ int nvmpi_decoder_get_frame_fd(nvmpictx* h,
 {
 	dec_slot* slot;
 	dec_fd_borrow *b;
-	if (dec_take_slot(static_cast<nvmpi_dec_ctx*>(h), wait, &slot, &b) != 0)
-		return -1;
+	int ret = dec_take_slot(static_cast<nvmpi_dec_ctx*>(h), wait, &slot, &b);
+	if (ret != 0) return ret;
 
 	/* linesize[0] is the Y plane pitch; for NV12 (2-plane) this is also
 	 * the UV plane pitch (interleaved U/V at half height). */
@@ -138,8 +138,8 @@ int nvmpi_decoder_get_frame_fd2(nvmpictx* h, nvmpi_fd_frame *frame,
 
 	dec_slot* slot;
 	dec_fd_borrow *b;
-	if (dec_take_slot(static_cast<nvmpi_dec_ctx*>(h), wait, &slot, &b) != 0)
-		return -1;
+	int ret = dec_take_slot(static_cast<nvmpi_dec_ctx*>(h), wait, &slot, &b);
+	if (ret != 0) return ret;
 
 	const dec_gen *g = b->gen.get();
 	if (!g->fd_geom_ok) {

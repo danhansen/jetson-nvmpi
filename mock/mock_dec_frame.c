@@ -13,6 +13,8 @@
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
+#include <stdlib.h>
+#include <string.h>
 #include <unistd.h>
 
 /* NVIDIA's V4L2_EVENT_RESOLUTION_CHANGE is the mainline SOURCE_CHANGE (5);
@@ -81,6 +83,18 @@ void mock_dec_announce(struct mock_ctx *ctx, struct dec_model *m, uint32_t w,
     pix->plane_fmt[0].bytesperline = w;
     pix->plane_fmt[1].sizeimage = w * h / 2;
     pix->plane_fmt[1].bytesperline = w;
+    /* Exercise geometry negotiation independently of the decoder's
+     * requested raw output. These are synthetic surfaces, not a parser. */
+    const char *layout = getenv("NVMPI_MOCK_CAPTURE_LAYOUT");
+    if (layout && strlen(layout) == 4) {
+        const bool wide = !strcmp(layout, "NM24") || !strcmp(layout, "NV10");
+        const unsigned bytes = !strcmp(layout, "PM10") || !strcmp(layout, "NV10") ? 2 : 1;
+        pix->pixelformat = v4l2_fourcc(layout[0],layout[1],layout[2],layout[3]);
+        pix->plane_fmt[0].bytesperline = w * bytes;
+        pix->plane_fmt[1].bytesperline = w * bytes * (wide ? 2 : 1);
+        pix->plane_fmt[0].sizeimage = pix->plane_fmt[0].bytesperline * h;
+        pix->plane_fmt[1].sizeimage = pix->plane_fmt[1].bytesperline * (wide ? h : h / 2);
+    }
     cap->crop.left = cap->crop.top = 0;
     cap->crop.width = w;
     cap->crop.height = h;
@@ -101,8 +115,8 @@ void mock_dec_produce(struct mock_ctx *ctx, struct dec_model *m, int ci,
              cap->memory == V4L2_MEMORY_DMABUF ? cb->dmabuf_fd[0] : -1;
 
     if (cb->n_planes >= 2) {
-        used[0] = (uint32_t)luma;
-        used[1] = (uint32_t)(luma / 2);
+        used[0] = cap->fmt.fmt.pix_mp.plane_fmt[0].sizeimage;
+        used[1] = cap->fmt.fmt.pix_mp.plane_fmt[1].sizeimage;
     } else {
         used[0] = (uint32_t)(luma * 3 / 2);
     }
