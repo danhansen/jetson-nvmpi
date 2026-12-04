@@ -50,6 +50,7 @@ static int test_query_mock_default_matrix(void)
     bad += qc_check(NV_VIDEO_CodingAV1, 1, NV_PIX_NV12, QC_AV1_ENC_OK);
     bad += qc_check(NV_VIDEO_CodingHEVC, 1, NV_PIX_P010, QC_OK);
     bad += qc_check(NV_VIDEO_CodingHEVC, 0, NV_PIX_P010, QM_P010_DEC);
+    bad += qc_check(NV_VIDEO_CodingVP9, 0, NV_PIX_P010, QM_P010_DEC);
     bad += qc_check(NV_VIDEO_CodingMJPEG, 1, NV_PIX_YUV420, QC_OK);
     bad += qc_check(NV_VIDEO_CodingMJPEG, 1, NV_PIX_NV12, QC_OK);
     bad += qc_check(NV_VIDEO_CodingMJPEG, 0, NV_PIX_NV12, QC_OK);
@@ -181,7 +182,7 @@ static int test_query_mock_consistency(void)
         for (enc = 0; enc <= 1; enc++) {
             for (p = NV_PIX_NV12; p <= NV_PIX_P010; p++) {
                 int r = nvmpi_query_codec((nvCodingType)t, enc, (nvPixFormat)p);
-                int skip_build = (!enc && p == NV_PIX_P010 && t != NV_VIDEO_CodingHEVC &&
+                int skip_build = (!enc && p == NV_PIX_P010 && t != NV_VIDEO_CodingHEVC && t != NV_VIDEO_CodingVP9 &&
                                   t != NV_VIDEO_CodingMJPEG) ||
                                  (enc && p == NV_PIX_P010 && t == NV_VIDEO_CodingMJPEG);
 

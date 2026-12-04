@@ -134,7 +134,7 @@ encoder or decoder), `is_encoder` is `0` for decode and `1` for encode, and
 The build table is checked first and needs no device. It mirrors the create
 calls: encode is H.264, HEVC, AV1 and JPEG only; AV1 decode needs the JetPack 6
 headers and AV1 encode additionally the R36 encode controls; P010 encode is
-HEVC only; P010 decode is HEVC Main10 and needs the NvUtils buffer API; JPEG
+HEVC only; P010 decode covers HEVC Main10 and ten-bit VP9 and needs the NvUtils buffer API; JPEG
 takes NV12 and YUV420, never P010.
 
 Then the hardware probe opens the same device node the create call would use
@@ -161,7 +161,7 @@ encoder input.
 | --- | --- |
 | `NV_PIX_NV12` | 8-bit 4:2:0 semi-planar: Y plane plus interleaved UV (2 planes). |
 | `NV_PIX_YUV420` | 8-bit 4:2:0 planar: separate Y, U, V planes (3 planes). |
-| `NV_PIX_P010` | 10-bit 4:2:0 semi-planar (matches FFmpeg `P010LE`). Decode: HEVC Main10 only, requires the NvUtils buffer API (JetPack 5 and later). Encode: HEVC only, implies Main10 (see `nvEncParam`); H.264 and AV1 reject it. AV1 10-bit was tried (L4T R36.4 on Orin NX: create succeeds, but the first frame fails in the driver (`NvEncNvVicConvertSurfaceFormat failed`, `VENC: NvVideoEncBlockReportError ... BlockSide error 0x4`), so it is refused up front.) |
+| `NV_PIX_P010` | 10-bit 4:2:0 semi-planar (matches FFmpeg `P010LE`). Decode: HEVC Main10 and ten-bit VP9, requires the NvUtils buffer API (JetPack 5 and later). Encode: HEVC only, implies Main10 (see `nvEncParam`); H.264 and AV1 reject it. AV1 10-bit was tried (L4T R36.4 on Orin NX: create succeeds, but the first frame fails in the driver (`NvEncNvVicConvertSurfaceFormat failed`, `VENC: NvVideoEncBlockReportError ... BlockSide error 0x4`), so it is refused up front.) |
 
 Note: `NV_PIX_NV12` is enum value 0, and the encoder selects the NV12 input
 format whenever `pixFormat == NV_PIX_NV12`, so a zero-initialised `nvEncParam`

@@ -55,7 +55,7 @@ typedef struct nvmpictx nvmpictx;
 //Raw (uncompressed) pixel layouts. Used for decoder output and encoder
 //input. NV_PIX_P010 is 10-bit 4:2:0 semi-planar (matches FFmpeg P010LE:
 //16-bit little-endian samples, 10 significant bits in the high bits, one
-//Y plane plus one interleaved CbCr plane). Decode: HEVC Main10 only and
+//Y plane plus one interleaved CbCr plane). Decode: 10-bit HEVC and VP9;
 //requires the NvUtils buffer API. Encode: HEVC only (implies Main10; H.264
 //and AV1 reject it at create time). AV1 10-bit was probed on L4T R36.4
 //(Orin NX): create succeeds but the first frame fails in the driver

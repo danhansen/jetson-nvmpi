@@ -19,6 +19,37 @@
  	int draining;          //ff_decode_get_packet() hit EOF; cleared by flush
  	int eos_sent;          //EOS marker put to libnvmpi (once per stream); cleared by flush
  	/* pkt_dts hints for output frames: FIFO of the dts of every packet put,
+@@ -210,7 +212,7 @@
+ 	param.height = avctx->height;
+ 
+ 	//Output pixel-format negotiation. The decoder can emit YUV420P, NV12, or
+-	//(HEVC Main10 only) 10-bit P010LE, all produced natively by the VIC
++	//(HEVC or VP9 10-bit) 10-bit P010LE, all produced natively by the VIC
+ 	//transform — no software conversion. Selection precedence:
+ 	//  1. explicit -output_format option (the reliable CLI knob; non-hwaccel
+ 	//     decoders otherwise always get pix_fmts[0] from default get_format);
+@@ -223,7 +225,7 @@
+ 	nchoices = 0;
+ 	choices[nchoices++] = AV_PIX_FMT_YUV420P;
+ 	choices[nchoices++] = AV_PIX_FMT_NV12;
+-	if(avctx->codec_id == AV_CODEC_ID_HEVC)
++	if(avctx->codec_id == AV_CODEC_ID_HEVC || avctx->codec_id == AV_CODEC_ID_VP9)
+ 		choices[nchoices++] = AV_PIX_FMT_P010LE;
+ 	choices[nchoices++] = AV_PIX_FMT_DRM_PRIME;
+ 	choices[nchoices] = AV_PIX_FMT_NONE;
+@@ -258,9 +260,9 @@
+ 		avctx->pix_fmt = (got != AV_PIX_FMT_NONE) ? got : AV_PIX_FMT_YUV420P;
+ 	}
+ 
+-	if(avctx->pix_fmt == AV_PIX_FMT_P010LE && avctx->codec_id != AV_CODEC_ID_HEVC)
+-	{
+-		av_log(avctx, AV_LOG_ERROR, "P010LE (10-bit) output is only supported for HEVC streams.\n");
++	if(avctx->pix_fmt == AV_PIX_FMT_P010LE && avctx->codec_id != AV_CODEC_ID_HEVC && avctx->codec_id != AV_CODEC_ID_VP9)
++	{
++		av_log(avctx, AV_LOG_ERROR, "P010LE (10-bit) output is only supported for HEVC and VP9 streams.\n");
+ 		return AVERROR_INVALIDDATA;
+ 	}
+ 
 @@ -524,6 +526,7 @@
  		av_log(avctx, AV_LOG_ERROR,
  		       "nvmpi_decoder_put_packet failed (code=%d, packet=%d bytes).\n",
@@ -60,6 +91,15 @@
  
  	/* Seek/restart: input is live again. The packet holder is always
  	 * empty between receive_frame calls; unref is a defensive no-op. */
+@@ -704,7 +722,7 @@
+     { "max_perf", "Enable max performance mode (lifts NVDEC clock governor)", OFFSET(max_perf), AV_OPT_TYPE_BOOL, {.i64 = 1 }, 0, 1, VD, "max_perf" },
+     { "disable_dpb", "Disable decoded-picture-buffer reordering (low-latency, B-frame-free streams only)", OFFSET(disable_dpb), AV_OPT_TYPE_BOOL, {.i64 = 0 }, 0, 1, VD, "disable_dpb" },
+     { "wait_timeout", "Blocking wait timeout in milliseconds for low-delay mode (0 = default 500ms)", OFFSET(wait_timeout), AV_OPT_TYPE_INT, {.i64 = OPT_wait_timeout_AUTO }, 0, OPT_wait_timeout_MAX, VD, "wait_timeout" },
+-    { "output_format", "Decoder output pixel format (default auto=yuv420p; nv12; p010le for 10-bit HEVC)", OFFSET(output_format), AV_OPT_TYPE_PIXEL_FMT, {.i64 = AV_PIX_FMT_NONE }, -1, INT_MAX, VD },
++    { "output_format", "Decoder output pixel format (default auto=yuv420p; nv12; p010le for 10-bit HEVC/VP9)", OFFSET(output_format), AV_OPT_TYPE_PIXEL_FMT, {.i64 = AV_PIX_FMT_NONE }, -1, INT_MAX, VD },
+     { NULL }
+ };
+ 
 --- a/libavcodec/nvmpi_dec_fd2.h
 +++ b/libavcodec/nvmpi_dec_fd2.h
 @@ -66,6 +66,8 @@

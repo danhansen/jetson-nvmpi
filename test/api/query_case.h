@@ -104,9 +104,9 @@ static int test_query_build_table(void)
     /* P010 encode is HEVC only (create refuses H.264 and AV1). */
     bad += qc_check(NV_VIDEO_CodingH264, 1, NV_PIX_P010, QC_BUILD);
     bad += qc_check(NV_VIDEO_CodingAV1, 1, NV_PIX_P010, QC_BUILD);
-    /* P010 decode is HEVC Main10 only. */
+    /* These decode paths cannot output P010. */
     bad += qc_check(NV_VIDEO_CodingH264, 0, NV_PIX_P010, QC_BUILD);
-    bad += qc_check(NV_VIDEO_CodingVP9, 0, NV_PIX_P010, QC_BUILD);
+    bad += qc_check(NV_VIDEO_CodingVP8, 0, NV_PIX_P010, QC_BUILD);
     /* JPEG codes 8-bit 4:2:0 only. */
     bad += qc_check(NV_VIDEO_CodingMJPEG, 0, NV_PIX_P010, QC_BUILD);
     bad += qc_check(NV_VIDEO_CodingMJPEG, 1, NV_PIX_P010, QC_BUILD);

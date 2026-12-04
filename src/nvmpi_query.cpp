@@ -99,12 +99,12 @@ static int build_support(nvCodingType type, int is_encoder, nvPixFormat pix)
 		return NVMPI_CODEC_UNSUPPORTED_BUILD;
 	}
 	if (pix == NV_PIX_P010) {
-		/* 10-bit output is HEVC Main10 and needs the NvBufSurface 10-bit
+		/* 10-bit output is supported for HEVC and VP9 and needs the NvBufSurface 10-bit
 		 * formats, which only the NvUtils API has. */
 #ifndef WITH_NVUTILS
 		return NVMPI_CODEC_UNSUPPORTED_BUILD;
 #endif
-		if (type != NV_VIDEO_CodingHEVC)
+		if (type != NV_VIDEO_CodingHEVC && type != NV_VIDEO_CodingVP9)
 			return NVMPI_CODEC_UNSUPPORTED_BUILD;
 	}
 	return NVMPI_CODEC_SUPPORTED;

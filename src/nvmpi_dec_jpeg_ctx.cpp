@@ -50,8 +50,8 @@ void nvmpictx_jpeg::initFramePool(uint32_t width, uint32_t height)
 	input_params.width = width;
 	input_params.height = height;
 	input_params.layout = NvBufferLayout_Pitch;
-	/* JPEG always decodes to YUV420; VIC transforms to planar YUV420. */
-	input_params.colorFormat = NvBufferColorFormat_YUV420;
+	/* The JPEG copy API returns full-range pixels, like the fd API. */
+	input_params.colorFormat = NvBufferColorFormat_YUV420_ER;
 #ifdef WITH_NVUTILS
 	input_params.memType = NVBUF_MEM_SURFACE_ARRAY;
 	input_params.memtag = NvBufSurfaceTag_VIDEO_CONVERT;
