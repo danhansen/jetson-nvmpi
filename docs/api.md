@@ -221,7 +221,7 @@ internally.
 | --- | --- | --- |
 | `width`, `height` | `unsigned int` | Frame size in pixels (required). |
 | `profile` | `unsigned int` | H.264: FFmpeg-style profile id (66 baseline, 77 main, 100 high). HEVC: `NVMPI_HEVC_PROFILE_MAIN` (1, default) or `NVMPI_HEVC_PROFILE_MAIN10` (2); Main10 requires `NV_PIX_P010`. |
-| `level` | `unsigned int` | H.264 `level_idc` style value (41 = level 4.1). |
+| `level` | `unsigned int` | H.264 `level_idc` style value (41 = level 4.1). For H.264, zero lets the encoder select the level. |
 | `bitrate` | `unsigned int` | Target bitrate in bit/s. |
 | `peak_bitrate` | `unsigned int` | Peak bitrate for VBR; 0 derives it from `bitrate`. |
 | `enableLossless` | `char` | Non-zero: constant QP 0 / High 4:4:4 (H.264 only). |

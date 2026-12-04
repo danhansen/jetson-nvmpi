@@ -138,7 +138,7 @@ void nvmpi_enc_translate_params(nvmpi_enc_ctx* ctx, const nvEncParam* param)
 	//Level mapping: level_idc style values (10*level, e.g. 41 = 4.1) to
 	//V4L2 enums. Both H.264 and HEVC share the same level_idc convention
 	//from the FFmpeg wrapper; the correct V4L2 enum family is selected by
-	//codingType. Default: 5.1 (also for the "auto"/0 option value).
+	//codingType. H.264 auto skips the level control below.
 	if (param->codingType == NV_VIDEO_CodingH264)
 	{
 		switch(param->level)
@@ -266,7 +266,8 @@ int nvmpi_enc_apply_gop_profile_ctrls(nvmpi_enc_ctx* ctx, const nvEncParam* para
 		ENC_CTRL_CHECK(ret < 0, "Could not set encoder profile", ret);
 	}
 
-	if(param->codingType == NV_VIDEO_CodingH264 || param->codingType == NV_VIDEO_CodingHEVC)
+	// For H.264 auto, leave level selection to the encoder.
+	if((param->codingType == NV_VIDEO_CodingH264 && param->level != 0) || param->codingType == NV_VIDEO_CodingHEVC)
 	{
 		ret = ctx->enc->setLevel(ctx->level);
 		ENC_CTRL_CHECK(ret < 0, "Could not set encoder level", ret);

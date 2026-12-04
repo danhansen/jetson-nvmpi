@@ -101,7 +101,7 @@ typedef struct _NVENCPARAM{
 	unsigned int profile;          //H.264: FFmpeg-style profile id (66/77/100). HEVC:
 	                               //NVMPI_HEVC_PROFILE_MAIN (1, default) or _MAIN10 (2);
 	                               //Main10 needs pixFormat NV_PIX_P010 and P010 implies it
-	unsigned int level;            //H.264 level_idc style value (e.g. 41 = 4.1)
+	unsigned int level;            //H.264 level_idc (e.g. 41 = 4.1); 0 lets the H.264 encoder choose
 	unsigned int bitrate;          //target bitrate in bit/s
 	unsigned int peak_bitrate;     //peak bitrate for VBR mode (0 = derive from bitrate)
 	char enableLossless;           //non-zero: constant QP 0 / High 4:4:4 (H.264 only)
