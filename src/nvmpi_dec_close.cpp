@@ -87,8 +87,7 @@ int nvmpi_decoder_flush(nvmpictx* h)
 	ctx->capture_armed = false;
 	if (ctx->numberCaptureBuffers > 0)
 	{
-		if (ctx->dec->capture_plane.setStreamStatus(true) == 0 &&
-		    ctx->requeueDecoderCapturePlane() == 0)
+		if (ctx->startCaptureQueue())
 			ctx->capture_armed = true;
 		else
 		{

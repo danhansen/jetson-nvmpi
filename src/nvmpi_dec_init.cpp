@@ -96,12 +96,14 @@ nvmpictx* nvmpi_create_decoder(nvDecParam* param)
 	//P010 (10-bit) output uses the NvBufSurface NV12_10LE color formats, which
 	//exist only in the NvUtils API (JetPack 5+). The legacy nvbuf_utils build
 	//cannot honour it — fail loudly rather than emit corrupt 8-bit frames.
-	if(param->pixFormat == NV_PIX_P010)
+	if(param->pixFormat == NV_PIX_P010 || param->pixFormat == NV_PIX_P012)
 	{
 		NVMPI_LOG(NVMPI_LOG_ERROR, "P010 (10-bit) decode requires the NvUtils buffer API (JetPack 5+); not available in this build.");
 		return NULL;
 	}
 #endif
+
+	if (param->pixFormat == NV_PIX_P012 && param->codingType != NV_VIDEO_CodingHEVC && param->codingType != NV_VIDEO_CodingVP9) return NULL;
 
 	NvmpiTimer tm("dec_create");       /* NVMPI_TIMING=1 only (#105) */
 	nvmpi_dec_ctx* ctx=new nvmpi_dec_ctx();

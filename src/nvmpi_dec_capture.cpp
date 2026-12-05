@@ -282,7 +282,7 @@ void dec_capture_loop_fcn(void *arg)
 			}
 
 			//return the DMA buffer to the decoder so it can be refilled
-			v4l2_buf.m.planes[0].m.fd = ctx->dmaBufferFileDescriptor[v4l2_buf.index];
+			if (!ctx->driver_capture) v4l2_buf.m.planes[0].m.fd = ctx->dmaBufferFileDescriptor[v4l2_buf.index];
 			/* capture_requeue_mu: either this QBUF lands before flush's
 			 * STREAMOFF (which returns it), or flush's eos is already set
 			 * and the buffer is not queued (flush re-queues the plane). */

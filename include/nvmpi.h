@@ -63,7 +63,8 @@ typedef struct nvmpictx nvmpictx;
 typedef enum {
 	NV_PIX_NV12,
 	NV_PIX_YUV420,
-	NV_PIX_P010
+	NV_PIX_P010,
+	NV_PIX_P012  /* HEVC/VP9 decode: 12 significant high bits in LE 16-bit Y and UV */
 }nvPixFormat;
 
 //Compressed bitstream codec selector. Decode supports all entries (AV1 only
@@ -223,7 +224,7 @@ typedef struct {
 	uint32_t struct_size;      //IN: sizeof(nvmpi_fd_frame) of the caller
 	int fd;                    //borrowed pitch-linear dmabuf fd (see ownership)
 	uint32_t width, height;    //displayed JPEG size (planes may be larger)
-	nvPixFormat format;        //NV_PIX_NV12 or NV_PIX_P010 (2 planes), NV_PIX_YUV420 (3)
+	nvPixFormat format;        //NV_PIX_NV12, NV_PIX_P010 or NV_PIX_P012 (2 planes), NV_PIX_YUV420 (3)
 	uint32_t num_planes;       //2 for NV12/P010, 3 for YUV420
 	uint32_t pitch[3];         //bytes per row of each plane (>= row bytes)
 	uint32_t offset[3];        //byte offset of each plane inside the fd
@@ -744,7 +745,7 @@ extern "C" {
 	//bytes and writes that size back, like nvmpi_decoder_get_frame_fd2.
 	//Filled: fd (= dmabuf_fd), width/height (allocated size of plane 0),
 	//format (NV12 -> NV_PIX_NV12, YUV420 -> NV_PIX_YUV420, NV12_10LE ->
-	//NV_PIX_P010; the _ER/_709/_2020 colorimetry variants map the same),
+	//NV_PIX_P010 / NV_PIX_P012; the _ER/_709/_2020 colorimetry variants map the same),
 	//num_planes (2 or 3), pitch[], offset[] (bytes from the start of the
 	//buffer), size (whole buffer, or the end of the last plane when the
 	//allocator reports none); timestamp and flags are 0. The pitch is the

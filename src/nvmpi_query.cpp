@@ -55,6 +55,8 @@ static int g_jpeg[2] = { -1, -1 };     /* [dir]: -1 unknown, else the result */
  * NVMPI_CODEC_UNSUPPORTED_BUILD. Arguments are already range-checked. */
 static int build_support(nvCodingType type, int is_encoder, nvPixFormat pix)
 {
+	if (pix == NV_PIX_P012 && (is_encoder || (type != NV_VIDEO_CodingHEVC && type != NV_VIDEO_CodingVP9)))
+		return NVMPI_CODEC_UNSUPPORTED_BUILD;
 	if (type == NV_VIDEO_CodingMJPEG) {
 		/* JPEG codes 8-bit 4:2:0 only (NV12 / YUV420 rasters). */
 		return pix == NV_PIX_P010 ? NVMPI_CODEC_UNSUPPORTED_BUILD
@@ -98,7 +100,7 @@ static int build_support(nvCodingType type, int is_encoder, nvPixFormat pix)
 	default:
 		return NVMPI_CODEC_UNSUPPORTED_BUILD;
 	}
-	if (pix == NV_PIX_P010) {
+	if (pix == NV_PIX_P010 || pix == NV_PIX_P012) {
 		/* 10-bit output is supported for HEVC and VP9 and needs the NvBufSurface 10-bit
 		 * formats, which only the NvUtils API has. */
 #ifndef WITH_NVUTILS
@@ -234,7 +236,7 @@ extern "C" int nvmpi_query_codec(nvCodingType type, int is_encoder, nvPixFormat 
 		return NVMPI_ERR_INVAL;
 	if (is_encoder != 0 && is_encoder != 1)
 		return NVMPI_ERR_INVAL;
-	if ((int)pix_fmt < (int)NV_PIX_NV12 || (int)pix_fmt > (int)NV_PIX_P010)
+	if ((int)pix_fmt < (int)NV_PIX_NV12 || (int)pix_fmt > (int)NV_PIX_P012)
 		return NVMPI_ERR_INVAL;
 
 	b = build_support(type, is_encoder, pix_fmt);
