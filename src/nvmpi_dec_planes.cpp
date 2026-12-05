@@ -217,11 +217,6 @@ bool nvmpi_dec_ctx::initP012Capture(const v4l2_format &format)
 		    NvBufSurfaceFromFd(fd, (void**)&dmaBufferSurface[i]) != 0 || !dmaBufferSurface[i] ||
 		    dmaBufferSurface[i]->batchSize != 1 || !dmaBufferSurface[i]->surfaceList) { exported = false; break; }
 		const auto &s = dmaBufferSurface[i]->surfaceList[0];
-		const auto &p = s.planeParams;
-		if (i == 0)
-			NVMPI_LOG(NVMPI_LOG_DEBUG, "PM12 negotiated %ux%u, visible %ux%u, surface %ux%u format %u, planes %u (%ux%u pitch %u; %ux%u pitch %u)",
-			          pix.width,pix.height,coded_width,coded_height,s.width,s.height,s.colorFormat,p.num_planes,
-			          p.width[0],p.height[0],p.pitch[0],p.width[1],p.height[1],p.pitch[1]);
 		// The decoder allocates the coded padding itself. Verify the visible
 		// rectangle VIC reads against the actual exported surface.
 		// The decoder can export an unqualified P012 surface even when the
