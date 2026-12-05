@@ -318,6 +318,10 @@ extern "C" {
 	//the NvUtils buffer API (legacy nvbuf_utils, pre-JetPack 5).
 	nvmpictx* nvmpi_create_decoder(nvDecParam* param);
 
+	// Opt in to capture picture-order metadata for HEVC CPU-frame output.
+	// Returns NULL if the installed SDK/device cannot enable reporting.
+	nvmpictx* nvmpi_create_decoder_with_picture_order(nvDecParam* param);
+
 	//A packet with payload_size == 0 is the EOS marker: get_frame* still
 	//return all frames held inside the decoder, then -1 (end of stream).
 	//Feed one compressed packet (Annex-B for H.264/HEVC). May block waiting
@@ -382,6 +386,17 @@ extern "C" {
 	//flush/close) must come from one thread at a time; the held frame is not
 	//locked. get_frame_fd/_fd2 also deliver a held frame first.
 	int nvmpi_decoder_get_frame2(nvmpictx* ctx, nvFrame* frame, bool wait);
+
+	enum {
+		NVMPI_PICTURE_ORDER_VALID = 1u,
+		NVMPI_PICTURE_ORDER_IDR = 2u
+	};
+	// The same buffer and retry contract as get_frame2. On success, flags
+	// is zero if the device supplied no metadata. When VALID is set, poc
+	// is the HEVC picture order count for exactly the returned picture.
+	// POC may repeat across IDRs. Both output pointers must be non-NULL.
+	int nvmpi_decoder_get_frame3(nvmpictx* ctx, nvFrame* frame, bool wait,
+	                             int32_t* poc, uint32_t* flags);
 
 	//Reset the decoder pipeline for seek / stream restart: stops the
 	//capture thread, drains in-flight frames, and restarts. The caller

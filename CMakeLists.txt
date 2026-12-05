@@ -267,6 +267,18 @@ set(NVMPI_SRC ${NVMPI_SRC} ${JETSON_MULTIMEDIA_API_SRC})
 option(NVMPI_FORCE_NO_AV1 "Test only: build as if V4L2_PIX_FMT_AV1 were missing (AV1 decode create returns NULL)." OFF)
 include(CheckCXXSourceCompiles)
 set(CMAKE_REQUIRED_INCLUDES ${NVMPI_INCLUDE_DIRS})
+check_cxx_source_compiles("
+#include <NvVideoDecoder.h>
+int main() {
+    v4l2_ctrl_videodec_outputbuf_metadata meta{};
+    auto &picture = meta.CodecParams.HEVCDecParams.dpbInfo.currentFrame;
+    return picture.bIdrFrame || picture.nPictureOrderCnt ||
+           sizeof(&NvVideoDecoder::enableMetadataReporting) == 0 ||
+           sizeof(&NvVideoDecoder::getMetadata) == 0;
+}" NVMPI_HEADERS_HAVE_HEVC_PICTURE_ORDER)
+if(NVMPI_HEADERS_HAVE_HEVC_PICTURE_ORDER)
+    add_definitions(-DNVMPI_HAS_HEVC_PICTURE_ORDER)
+endif()
 if(WITH_NVUTILS OR LIB_NVBUFSURFACE)
     check_cxx_source_compiles("
 #include <linux/videodev2.h>

@@ -163,7 +163,8 @@ int nvmpi_decoder_get_frame(nvmpictx* h, nvFrame* frame, bool wait)
 //nothing. On NVMPI_ERR_FRAME_SIZE the slot is parked in ctx->pending (still
 //owning its generation reference) and the next get_frame* call delivers it;
 //the caller learns the size from frame->width/height/payload_size.
-int nvmpi_decoder_get_frame2(nvmpictx* h, nvFrame* frame, bool wait)
+static int get_frame_with_capacity(nvmpictx* h, nvFrame* frame, bool wait,
+                                   int32_t* poc, uint32_t* flags)
 {
 	nvmpi_dec_ctx* ctx = static_cast<nvmpi_dec_ctx*>(h);
 	if (!ctx || !frame)
@@ -197,7 +198,24 @@ int nvmpi_decoder_get_frame2(nvmpictx* h, nvFrame* frame, bool wait)
 	{
 		nvmpi_frame_report(frame, &gm, ctx->out_pixfmt);
 		frame->timestamp = slot->fb->timestamp;
+		if (flags) {
+			*flags = slot->picture_order_flags;
+			*poc = slot->poc;
+		}
 	}
 	dec_gen_release(std::move(slot->self), slot);
 	return ret;
+}
+
+int nvmpi_decoder_get_frame2(nvmpictx* h, nvFrame* frame, bool wait)
+{
+	return get_frame_with_capacity(h, frame, wait, nullptr, nullptr);
+}
+
+int nvmpi_decoder_get_frame3(nvmpictx* h, nvFrame* frame, bool wait,
+                             int32_t* poc, uint32_t* flags)
+{
+	if (!poc || !flags)
+		return NVMPI_ERR_INVAL;
+	return get_frame_with_capacity(h, frame, wait, poc, flags);
 }

@@ -47,6 +47,20 @@ static bool publish_picture(nvmpi_dec_ctx *ctx, dec_slot *slot, const v4l2_buffe
 		return false;
 	}
 	slot->fb->timestamp = (unsigned long long)ctx->pts_map.decode(buf.timestamp);
+	slot->picture_order_flags = 0;
+	slot->poc = 0;
+#ifdef NVMPI_HAS_HEVC_PICTURE_ORDER
+	if (ctx->picture_order_enabled) {
+		v4l2_ctrl_videodec_outputbuf_metadata metadata{};
+		if (ctx->dec->getMetadata(buf.index, metadata) == 0) {
+			const auto &current = metadata.CodecParams.HEVCDecParams.dpbInfo.currentFrame;
+			slot->poc = static_cast<int32_t>(current.nPictureOrderCnt);
+			slot->picture_order_flags = NVMPI_PICTURE_ORDER_VALID;
+			if (current.bIdrFrame)
+				slot->picture_order_flags |= NVMPI_PICTURE_ORDER_IDR;
+		}
+	}
+#endif
 	ctx->framePool->qFilledBuf(slot);
 	return true;
 }

@@ -81,8 +81,14 @@ void nvmpi_dec_ctx::updateBufferTransformParams()
 //the first resolution-change event reveals the stream geometry.
 //Returns the new context, or NULL on failure (V4L2 device unavailable,
 //ioctl error, or unsupported configuration).
-nvmpictx* nvmpi_create_decoder(nvDecParam* param)
+static nvmpictx* create_decoder(nvDecParam* param, bool picture_order)
 {
+	if (!param || (picture_order && param->codingType != NV_VIDEO_CodingHEVC))
+		return nullptr;
+#ifndef NVMPI_HAS_HEVC_PICTURE_ORDER
+	if (picture_order)
+		return nullptr;
+#endif
 	int ret;
 	log_level = LOG_LEVEL_INFO;
 
@@ -229,6 +235,15 @@ nvmpictx* nvmpi_create_decoder(nvDecParam* param)
 
 	tm.phase("setOutputPlaneFormat");
 
+#ifdef NVMPI_HAS_HEVC_PICTURE_ORDER
+	if (picture_order && ctx->dec->enableMetadataReporting() != 0) {
+		delete ctx->dec;
+		delete ctx;
+		return nullptr;
+	}
+	ctx->picture_order_enabled = picture_order;
+#endif
+
 	//input mode 0 = feed complete NAL units / frames per buffer
 	ret = ctx->dec->setFrameInputMode(0);
 	if (ret < 0)
@@ -327,4 +342,14 @@ nvmpictx* nvmpi_create_decoder(nvDecParam* param)
 	tm.total();
 
 	return ctx;
+}
+
+nvmpictx* nvmpi_create_decoder(nvDecParam* param)
+{
+	return create_decoder(param, false);
+}
+
+nvmpictx* nvmpi_create_decoder_with_picture_order(nvDecParam* param)
+{
+	return create_decoder(param, true);
 }

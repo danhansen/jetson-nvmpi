@@ -52,6 +52,8 @@ struct dec_gen;
 struct dec_slot {
 	nvmpi_frame_buffer *fb{nullptr};    //destination buffer; owned by the generation
 	int idx{0};                         //position in dec_gen::slots
+	int32_t poc{0};
+	uint32_t picture_order_flags{0};
 	std::shared_ptr<dec_gen> self;      //see invariant above; empty while borrowed
 };
 
@@ -107,6 +109,7 @@ void dec_gen_release(std::shared_ptr<dec_gen> &&ref, dec_slot *slot);
 struct nvmpi_dec_ctx : nvmpictx
 {
 	NvVideoDecoder *dec{nullptr};       //NVIDIA V4L2 decoder device wrapper
+	bool picture_order_enabled{false}; // configured before starting capture
 	/* Capture finished: the capture thread saw the LAST buffer (or the drain
 	 * safety net fired), hit a fatal error, or flush/close asks it to stop.
 	 * Stops the capture loop; NOT set by put_packet (see input_eos), so the
