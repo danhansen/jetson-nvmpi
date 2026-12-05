@@ -103,6 +103,9 @@ nvmpictx* nvmpi_create_decoder(nvDecParam* param)
 	}
 #endif
 
+#if !defined(NVMPI_HAS_P012_CAPTURE)
+	if (param->pixFormat == NV_PIX_P012) return NULL;
+#endif
 	if (param->pixFormat == NV_PIX_P012 && param->codingType != NV_VIDEO_CodingHEVC && param->codingType != NV_VIDEO_CodingVP9) return NULL;
 
 	NvmpiTimer tm("dec_create");       /* NVMPI_TIMING=1 only (#105) */

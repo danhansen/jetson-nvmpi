@@ -55,6 +55,9 @@ static int g_jpeg[2] = { -1, -1 };     /* [dir]: -1 unknown, else the result */
  * NVMPI_CODEC_UNSUPPORTED_BUILD. Arguments are already range-checked. */
 static int build_support(nvCodingType type, int is_encoder, nvPixFormat pix)
 {
+#if !defined(NVMPI_HAS_P012_CAPTURE)
+	if (pix == NV_PIX_P012) return NVMPI_CODEC_UNSUPPORTED_BUILD;
+#endif
 	if (pix == NV_PIX_P012 && (is_encoder || (type != NV_VIDEO_CodingHEVC && type != NV_VIDEO_CodingVP9)))
 		return NVMPI_CODEC_UNSUPPORTED_BUILD;
 	if (type == NV_VIDEO_CodingMJPEG) {

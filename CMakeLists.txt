@@ -266,6 +266,20 @@ set(NVMPI_SRC ${NVMPI_SRC} ${JETSON_MULTIMEDIA_API_SRC})
 option(NVMPI_FORCE_NO_AV1 "Test only: build as if V4L2_PIX_FMT_AV1 were missing (AV1 decode create returns NULL)." OFF)
 include(CheckCXXSourceCompiles)
 set(CMAKE_REQUIRED_INCLUDES ${NVMPI_INCLUDE_DIRS})
+if(WITH_NVUTILS OR LIB_NVBUFSURFACE)
+    check_cxx_source_compiles("
+#include <linux/videodev2.h>
+#include <v4l2_nv_extensions.h>
+#include <nvbufsurface.h>
+int main() {
+    return V4L2_PIX_FMT_P012M == 0 || NVBUF_COLOR_FORMAT_NV12_12LE == 0 ||
+           NVBUF_COLOR_FORMAT_NV12_12LE_ER == 0 || NVBUF_COLOR_FORMAT_NV12_12LE_709 == 0 ||
+           NVBUF_COLOR_FORMAT_NV12_12LE_709_ER == 0 || NVBUF_COLOR_FORMAT_NV12_12LE_2020 == 0;
+}" NVMPI_HEADERS_HAVE_P012)
+    if(NVMPI_HEADERS_HAVE_P012)
+        add_definitions(-DNVMPI_HAS_P012_CAPTURE)
+    endif()
+endif()
 check_cxx_source_compiles("
 #include <linux/videodev2.h>
 #include \"v4l2_nv_extensions.h\"

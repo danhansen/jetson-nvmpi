@@ -133,11 +133,13 @@ NvBufferColorFormat nvmpi_dec_dest_format(NvBufferColorFormat capture_cf, nvPixF
 		m = 601;
 		er = false;
 	}
-#ifdef WITH_NVUTILS
+#if defined(WITH_NVUTILS) && defined(NVMPI_HAS_P012_CAPTURE)
 	if (out == NV_PIX_P012)
 		return m == 709 ? (er ? NVBUF_COLOR_FORMAT_NV12_12LE_709_ER : NVBUF_COLOR_FORMAT_NV12_12LE_709)
 		     : m == 2020 ? NVBUF_COLOR_FORMAT_NV12_12LE_2020
 		     : (er ? NVBUF_COLOR_FORMAT_NV12_12LE_ER : NVBUF_COLOR_FORMAT_NV12_12LE);
+#endif
+#ifdef WITH_NVUTILS
 	if (out == NV_PIX_P010)
 		return m == 709 ? (er ? NvBufferColorFormat_NV12_10LE_709_ER : NvBufferColorFormat_NV12_10LE_709)
 		     : m == 2020 ? NvBufferColorFormat_NV12_10LE_2020
@@ -152,7 +154,7 @@ NvBufferColorFormat nvmpi_dec_dest_format(NvBufferColorFormat capture_cf, nvPixF
 	     : (er ? NvBufferColorFormat_YUV420_ER : NvBufferColorFormat_YUV420);
 }
 
-#ifdef WITH_NVUTILS
+#if defined(WITH_NVUTILS) && defined(NVMPI_HAS_P012_CAPTURE)
 static bool validP012Surface(const NvBufSurfaceParams &s, NvBufferColorFormat expected,
                              uint32_t width, uint32_t height)
 {
@@ -256,7 +258,7 @@ bool nvmpi_dec_ctx::initDecoderCapturePlane(v4l2_format &format)
 	memset(&cParams, 0, sizeof(cParams));
 
 	const auto announced = format.fmt.pix_mp;
-#ifdef WITH_NVUTILS
+#if defined(WITH_NVUTILS) && defined(NVMPI_HAS_P012_CAPTURE)
 	if (announced.pixelformat == V4L2_PIX_FMT_P012M)
 		return initP012Capture(format);
 #endif

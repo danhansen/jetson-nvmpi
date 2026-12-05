@@ -130,12 +130,14 @@ static bool nvmpi_surface_pix_format(int cf, nvPixFormat *out)
 	case NVMPI_CF(YUV420_709_ER): case NVMPI_CF(YUV420_2020):
 		*out = NV_PIX_YUV420;
 		return true;
-#ifdef WITH_NVUTILS
+#if defined(WITH_NVUTILS) && defined(NVMPI_HAS_P012_CAPTURE)
 	case NVMPI_CF(NV12_12LE): case NVMPI_CF(NV12_12LE_ER):
 	case NVMPI_CF(NV12_12LE_709): case NVMPI_CF(NV12_12LE_709_ER):
 	case NVMPI_CF(NV12_12LE_2020):
 		*out = NV_PIX_P012;
 		return true;
+#endif
+#ifdef WITH_NVUTILS
 	/* 10-bit constants exist only in the NvUtils API (JetPack 5+) */
 	case NVMPI_CF(NV12_10LE): case NVMPI_CF(NV12_10LE_ER):
 	case NVMPI_CF(NV12_10LE_709): case NVMPI_CF(NV12_10LE_709_ER):
