@@ -228,6 +228,14 @@ nvmpictx* nvmpi_create_decoder(nvDecParam* param)
 	}
 
 	tm.phase("setOutputPlaneFormat");
+	// This diagnostic records NVIDIA's public capture metadata, HEVC only.
+	if (ctx->decoder_pixfmt == V4L2_PIX_FMT_H265 &&
+	    ctx->dec->enableMetadataReporting() != 0) {
+		delete ctx->dec;
+		delete ctx;
+		return nullptr;
+	}
+
 
 	//input mode 0 = feed complete NAL units / frames per buffer
 	ret = ctx->dec->setFrameInputMode(0);

@@ -47,6 +47,14 @@ static bool publish_picture(nvmpi_dec_ctx *ctx, dec_slot *slot, const v4l2_buffe
 		return false;
 	}
 	slot->fb->timestamp = (unsigned long long)ctx->pts_map.decode(buf.timestamp);
+	if (ctx->decoder_pixfmt == V4L2_PIX_FMT_H265) {
+		v4l2_ctrl_videodec_outputbuf_metadata metadata{};
+		int result = ctx->dec->getMetadata(buf.index, metadata);
+		const auto &current = metadata.CodecParams.HEVCDecParams.dpbInfo.currentFrame;
+		fprintf(stderr, "PICTURE_METADATA timestamp=%llu rc=%d poc=%d\n",
+		        slot->fb->timestamp, result, static_cast<int32_t>(current.nPictureOrderCnt));
+	}
+
 	ctx->framePool->qFilledBuf(slot);
 	return true;
 }
