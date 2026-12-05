@@ -107,16 +107,17 @@ static bool cf_decompose(NvBufferColorFormat cf, int *matrix, bool *er)
 		case NvBufferColorFormat_NV12_10LE_709_ER: *matrix = 709; *er = true; return true;
 		case NvBufferColorFormat_NV12_10LE_2020: *matrix = 2020; return true;
 #endif
+#if defined(WITH_NVUTILS) && defined(NVMPI_HAS_P012_CAPTURE)
+		case NVBUF_COLOR_FORMAT_NV12_12LE:        *matrix = 601; return true;
+		case NVBUF_COLOR_FORMAT_NV12_12LE_ER:     *matrix = 601; *er = true; return true;
+		case NVBUF_COLOR_FORMAT_NV12_12LE_709:    *matrix = 709; return true;
+		case NVBUF_COLOR_FORMAT_NV12_12LE_709_ER: *matrix = 709; *er = true; return true;
+		case NVBUF_COLOR_FORMAT_NV12_12LE_2020:   *matrix = 2020; return true;
+#endif
 		default: return false;
 	}
 }
 
-bool nvmpi_dec_cf_full_range(NvBufferColorFormat cf)
-{
-	int m;
-	bool er;
-	return cf_decompose(cf, &m, &er) && er;
-}
 
 //Pick the destination format of the VIC copy: layout from the requested
 //output (NV12, planar YUV420, P010), colorimetry and range from the CAPTURE
@@ -183,11 +184,7 @@ bool nvmpi_dec_ctx::initP012Capture(const v4l2_format &format)
 	auto &plane = dec->capture_plane;
 	const auto &pix = format.fmt.pix_mp;
 	int32_t minimum = 0;
-	v4l2_format color = format;
-	capture_cf = getNvColorFormatFromV4l2Format(color, false);
-	if (capture_full_range(format) && pix.colorspace == V4L2_COLORSPACE_BT2020)
-		return false; // NvUtils has no full-range BT.2020 P012 surface.
-	const auto expected = nvmpi_dec_dest_format(capture_cf, NV_PIX_P012);
+
 	if (pix.num_planes != 2 || !pix.width || !pix.height ||
 	    dec->getMinimumCapturePlaneBuffers(minimum) < 0 || minimum <= 0 || minimum > MAX_BUFFERS - 5)
 		return false;
@@ -227,7 +224,13 @@ bool nvmpi_dec_ctx::initP012Capture(const v4l2_format &format)
 			          p.width[0],p.height[0],p.pitch[0],p.width[1],p.height[1],p.pitch[1]);
 		// The decoder allocates the coded padding itself. Verify the visible
 		// rectangle VIC reads against the actual exported surface.
-		if (!validP012Surface(s, expected, coded_width, coded_height)) {
+		// The decoder can export an unqualified P012 surface even when the
+		// stream specifies another matrix or range. Use the actual memory
+		// format for VIC so a native copy does not remap sample values.
+		if (i == 0)
+			capture_cf = s.colorFormat;
+		if (nvmpi_dec_dest_format(capture_cf, NV_PIX_P012) != capture_cf ||
+		    !validP012Surface(s, capture_cf, coded_width, coded_height)) {
 			exported = false;
 			break;
 		}
@@ -258,6 +261,7 @@ bool nvmpi_dec_ctx::initDecoderCapturePlane(v4l2_format &format)
 	memset(&cParams, 0, sizeof(cParams));
 
 	const auto announced = format.fmt.pix_mp;
+	capture_full_range_flag = capture_full_range(format);
 #if defined(WITH_NVUTILS) && defined(NVMPI_HAS_P012_CAPTURE)
 	if (announced.pixelformat == V4L2_PIX_FMT_P012M)
 		return initP012Capture(format);

@@ -76,6 +76,7 @@ struct dec_gen {
 	//colour format of the destination surfaces (same colorimetry/range as
 	//the CAPTURE surfaces, #163); a change of stream colorimetry rebuilds
 	NvBufferColorFormat cf{};
+	bool full_range{false};
 	//geometry of the pitch-linear buffers (filled once, before any slot is
 	//queued; read-only afterwards, so lock-free reads are safe)
 	unsigned int num_planes{0};
@@ -183,6 +184,7 @@ struct nvmpi_dec_ctx : nvmpictx
 	//capture thread only, set by initDecoderCapturePlane. Plain NV12 (BT.601
 	//limited) until the first resolution event.
 	NvBufferColorFormat capture_cf{NvBufferColorFormat_NV12};
+	bool capture_full_range_flag{false};
 	unsigned int decoder_pixfmt{0};     //V4L2 fourcc of the compressed input
 	/* AV1 input gate (nvmpi_dec_av1.cpp, #147). User thread only: put_packet
 	 * and flush are the same caller thread, so plain fields suffice. */
@@ -263,7 +265,6 @@ NvBufferColorFormat getNvColorFormatFromV4l2Format(v4l2_format &format, bool wan
 //(and NV12 -> I420 packing), never the matrix or range (#163)
 NvBufferColorFormat nvmpi_dec_dest_format(NvBufferColorFormat capture_cf, nvPixFormat out);
 //true when the NV12-family CAPTURE format `cf` is an extended (full) luma range variant
-bool nvmpi_dec_cf_full_range(NvBufferColorFormat cf);
 //true: drop this AV1 packet (no sequence header seen yet); see nvmpi_dec_av1.cpp
 bool nvmpi_dec_av1_drop(nvmpi_dec_ctx* ctx, const nvPacket* packet);
 void dec_capture_loop_fcn(void *arg);

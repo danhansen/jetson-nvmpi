@@ -146,6 +146,7 @@ void respondToResolutionEvent(v4l2_format &format, v4l2_crop &crop,nvmpi_dec_ctx
 	 * failed earlier) is rebuilt too. */
 	if (ctx->gen && !ctx->gen->slots.empty() &&
 	    ctx->gen->w == ctx->output_width && ctx->gen->h == ctx->output_height &&
+	    ctx->gen->full_range == ctx->capture_full_range_flag &&
 	    ctx->gen->cf == nvmpi_dec_dest_format(ctx->capture_cf, ctx->out_pixfmt))
 	{
 		NVMPI_LOG(NVMPI_LOG_DEBUG, "frame pool already allocated at %ux%u, skipping rebuild",

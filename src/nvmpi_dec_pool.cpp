@@ -189,6 +189,7 @@ void nvmpi_dec_ctx::initFramePool()
 	g->w = output_width;
 	g->h = output_height;
 	g->cf = cFmt;
+	g->full_range = capture_full_range_flag;
 	//reserve so &slots[i] stays valid: the slots are queued by address
 	g->slots.reserve((size_t)frame_pool_size);
 
@@ -205,13 +206,13 @@ void nvmpi_dec_ctx::initFramePool()
 	//fd2 layout: all slots share one allocation recipe, so slot 0 stands
 	//for the generation. Output size is the crop/resize target, not the
 	//padded plane size. flags carry FULL_RANGE for an extended-range
-	//stream: the destination keeps the stream's range (#163).
+	//stream. On PM12 the physical allocation tag and declared range can differ.
 	if (!g->slots.empty() &&
 	    nvmpi_fd_fill_geometry(out_pixfmt, g->slots[0].fb, &g->fd_geom))
 	{
 		g->fd_geom.width = g->w;
 		g->fd_geom.height = g->h;
-		if (nvmpi_dec_cf_full_range(capture_cf))
+		if (g->full_range)
 			g->fd_geom.flags |= NVMPI_FD_FRAME_FULL_RANGE;
 		g->fd_geom_ok = true;
 	}
