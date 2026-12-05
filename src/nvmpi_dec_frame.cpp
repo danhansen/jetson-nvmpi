@@ -98,7 +98,7 @@ static int dec_legacy_fit(nvmpi_dec_ctx *ctx, const nvFrame *frame,
 	/* Bytes per sample of the create-time format (P010 = 2). A generation
 	 * with wider samples than the buffers were sized for is refused even if
 	 * the pixel size is not larger. */
-	unsigned int bpp = ctx->out_pixfmt == NV_PIX_P010 ? 2 : 1;
+	unsigned int bpp = (ctx->out_pixfmt == NV_PIX_P010 || ctx->out_pixfmt == NV_PIX_P012) ? 2 : 1;
 	size_t row0;
 	if (__builtin_mul_overflow((size_t)bpp, (size_t)g->w, &row0) ||
 	    (gm->num_planes && g->linedatasize[0] > row0))

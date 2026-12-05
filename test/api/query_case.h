@@ -84,7 +84,7 @@ static int test_query_invalid_args(void)
     bad += qc_check((nvCodingType)-1, 0, NV_PIX_NV12, NVMPI_ERR_INVAL);
     bad += qc_check(NV_VIDEO_CodingH264, 2, NV_PIX_NV12, NVMPI_ERR_INVAL);
     bad += qc_check(NV_VIDEO_CodingH264, -1, NV_PIX_NV12, NVMPI_ERR_INVAL);
-    bad += qc_check(NV_VIDEO_CodingH264, 0, (nvPixFormat)3, NVMPI_ERR_INVAL);
+    bad += qc_check(NV_VIDEO_CodingH264, 0, (nvPixFormat)(NV_PIX_P012 + 1), NVMPI_ERR_INVAL);
     bad += qc_check(NV_VIDEO_CodingH264, 1, (nvPixFormat)-1, NVMPI_ERR_INVAL);
     bad += qc_check(NV_VIDEO_CodingMJPEG, 1, (nvPixFormat)77, NVMPI_ERR_INVAL);
     return bad ? 1 : 0;
@@ -101,6 +101,10 @@ static int test_query_build_table(void)
     bad += qc_check(NV_VIDEO_CodingVP8, 1, NV_PIX_YUV420, QC_BUILD);
     bad += qc_check(NV_VIDEO_CodingMPEG2, 1, NV_PIX_NV12, QC_BUILD);
     bad += qc_check(NV_VIDEO_CodingMPEG4, 1, NV_PIX_NV12, QC_BUILD);
+    /* Native 12-bit output belongs to the HEVC/VP9 decoder. */
+    bad += qc_check(NV_VIDEO_CodingHEVC, 1, NV_PIX_P012, QC_BUILD);
+    bad += qc_check(NV_VIDEO_CodingVP9, 1, NV_PIX_P012, QC_BUILD);
+    bad += qc_check(NV_VIDEO_CodingH264, 0, NV_PIX_P012, QC_BUILD);
     /* P010 encode is HEVC only (create refuses H.264 and AV1). */
     bad += qc_check(NV_VIDEO_CodingH264, 1, NV_PIX_P010, QC_BUILD);
     bad += qc_check(NV_VIDEO_CodingAV1, 1, NV_PIX_P010, QC_BUILD);

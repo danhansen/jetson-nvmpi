@@ -33,6 +33,7 @@
 //  - DMA-BUF input of an odd w or h needs the NvUtils staging copy (#156).
 bool nvmpi_enc_check_input(const nvEncParam* param)
 {
+	if (param->pixFormat == NV_PIX_P012) return false;
 	bool p010 = (param->pixFormat == NV_PIX_P010);
 	bool main10 = (param->codingType == NV_VIDEO_CodingHEVC &&
 	               param->profile == NVMPI_HEVC_PROFILE_MAIN10);

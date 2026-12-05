@@ -1,5 +1,7 @@
 #include "nvmpi_dec_internal.h"
 #include "nvmpi_alloc.h"
+#include <fcntl.h>
+#include <unistd.h>
 
 //Map the colorspace/quantization reported by the decoder on its CAPTURE
 //plane to the matching NvBuffer NV12 color format variant (BT.601/709/2020,
@@ -131,6 +133,12 @@ NvBufferColorFormat nvmpi_dec_dest_format(NvBufferColorFormat capture_cf, nvPixF
 		m = 601;
 		er = false;
 	}
+#if defined(WITH_NVUTILS) && defined(NVMPI_HAS_P012_CAPTURE)
+	if (out == NV_PIX_P012)
+		return m == 709 ? (er ? NVBUF_COLOR_FORMAT_NV12_12LE_709_ER : NVBUF_COLOR_FORMAT_NV12_12LE_709)
+		     : m == 2020 ? NVBUF_COLOR_FORMAT_NV12_12LE_2020
+		     : (er ? NVBUF_COLOR_FORMAT_NV12_12LE_ER : NVBUF_COLOR_FORMAT_NV12_12LE);
+#endif
 #ifdef WITH_NVUTILS
 	if (out == NV_PIX_P010)
 		return m == 709 ? (er ? NvBufferColorFormat_NV12_10LE_709_ER : NvBufferColorFormat_NV12_10LE_709)
@@ -146,6 +154,97 @@ NvBufferColorFormat nvmpi_dec_dest_format(NvBufferColorFormat capture_cf, nvPixF
 	     : (er ? NvBufferColorFormat_YUV420_ER : NvBufferColorFormat_YUV420);
 }
 
+#if defined(WITH_NVUTILS) && defined(NVMPI_HAS_P012_CAPTURE)
+static bool validP012Surface(const NvBufSurfaceParams &s, NvBufferColorFormat expected,
+                             uint32_t width, uint32_t height)
+{
+	const auto &p = s.planeParams;
+	if (!width || !height || s.width < width || s.height < height ||
+	    s.colorFormat != expected || p.num_planes != 2)
+		return false;
+	for (unsigned i = 0; i < 2; ++i) {
+		const uint32_t sample = i ? 4 : 2;
+		const uint64_t row = uint64_t(p.width[i]) * sample;
+		if (p.bytesPerPix[i] != sample || p.width[i] < width || p.height[i] < height ||
+		    row > p.pitch[i] || uint64_t(p.height[i] - 1) * p.pitch[i] + row > p.psize[i] ||
+		    (s.dataSize && uint64_t(p.offset[i]) + p.psize[i] > s.dataSize))
+			return false;
+		width = width / 2 + width % 2;
+		height = height / 2 + height % 2;
+	}
+	return true;
+}
+
+// The driver advertises PM12 but the MMAPI sample's setCapturePlaneFormat
+// does not accept it. Use its negotiated capture layout and driver-owned
+// storage, as NVIDIA's GStreamer decoder does. No DMA extents are guessed.
+bool nvmpi_dec_ctx::initP012Capture(const v4l2_format &format)
+{
+	auto &plane = dec->capture_plane;
+	const auto &pix = format.fmt.pix_mp;
+	int32_t minimum = 0;
+	v4l2_format color = format;
+	capture_cf = getNvColorFormatFromV4l2Format(color, false);
+	if (capture_full_range(format) && pix.colorspace == V4L2_COLORSPACE_BT2020)
+		return false; // NvUtils has no full-range BT.2020 P012 surface.
+	const auto expected = nvmpi_dec_dest_format(capture_cf, NV_PIX_P012);
+	if (pix.num_planes != 2 || !pix.width || !pix.height ||
+	    dec->getMinimumCapturePlaneBuffers(minimum) < 0 || minimum <= 0 || minimum > MAX_BUFFERS - 5)
+		return false;
+
+	NvBuffer::NvBufferPlaneFormat formats[2]{};
+	for (unsigned p = 0; p < 2; ++p) {
+		formats[p].stride = pix.plane_fmt[p].bytesperline;
+		formats[p].sizeimage = pix.plane_fmt[p].sizeimage;
+	}
+	plane.setBufferPlaneFormat(2, formats);
+	driver_capture = true;
+	numberCaptureBuffers = minimum + 5;
+	if (plane.reqbufs(V4L2_MEMORY_MMAP, numberCaptureBuffers) < 0) return false;
+	unsigned count = plane.getNumBuffers();
+	if (count < (unsigned)minimum || count > (unsigned)numberCaptureBuffers) return false;
+	numberCaptureBuffers = count;
+	for (unsigned i = 0; i < count; ++i)
+		if (plane.queryBuffer(i) < 0) return false;
+
+	// A single exported fd describes the complete semiplanar NvBufSurface.
+	// exportBuffer loops over the configured plane count. The NvBuffers keep
+	// their original two-plane format throughout this setup-only operation.
+	plane.setBufferPlaneFormat(1, formats);
+	bool exported = true;
+	for (unsigned i = 0; i < count; ++i) {
+		if (plane.exportBuffer(i) < 0) { exported = false; break; }
+		const int fd = plane.getNthBuffer(i)->planes[0].fd;
+		dmaBufferFileDescriptor[i] = fd;
+		if (fd < 0 || fcntl(fd, F_SETFD, FD_CLOEXEC) < 0 ||
+		    NvBufSurfaceFromFd(fd, (void**)&dmaBufferSurface[i]) != 0 || !dmaBufferSurface[i] ||
+		    dmaBufferSurface[i]->batchSize != 1 || !dmaBufferSurface[i]->surfaceList) { exported = false; break; }
+		const auto &s = dmaBufferSurface[i]->surfaceList[0];
+		const auto &p = s.planeParams;
+		if (i == 0)
+			NVMPI_LOG(NVMPI_LOG_DEBUG, "PM12 negotiated %ux%u, visible %ux%u, surface %ux%u format %u, planes %u (%ux%u pitch %u; %ux%u pitch %u)",
+			          pix.width,pix.height,coded_width,coded_height,s.width,s.height,s.colorFormat,p.num_planes,
+			          p.width[0],p.height[0],p.pitch[0],p.width[1],p.height[1],p.pitch[1]);
+		// The decoder allocates the coded padding itself. Verify the visible
+		// rectangle VIC reads against the actual exported surface.
+		if (!validP012Surface(s, expected, coded_width, coded_height)) {
+			exported = false;
+			break;
+		}
+	}
+	plane.setBufferPlaneFormat(2, formats);
+	if (!exported) return false;
+	return startCaptureQueue();
+}
+#endif
+
+bool nvmpi_dec_ctx::startCaptureQueue()
+{
+	if (driver_capture)
+		return requeueDecoderCapturePlane() == 0 && dec->capture_plane.setStreamStatus(true) == 0;
+	return dec->capture_plane.setStreamStatus(true) == 0 && requeueDecoderCapturePlane() == 0;
+}
+
 //(Re)initialize the decoder CAPTURE plane after a resolution-change event:
 //set the negotiated plane format, allocate numberCaptureBuffers block-linear
 //NV12 DMA buffers sized to the coded resolution, REQBUFS them as
@@ -159,6 +258,10 @@ bool nvmpi_dec_ctx::initDecoderCapturePlane(v4l2_format &format)
 	memset(&cParams, 0, sizeof(cParams));
 
 	const auto announced = format.fmt.pix_mp;
+#if defined(WITH_NVUTILS) && defined(NVMPI_HAS_P012_CAPTURE)
+	if (announced.pixelformat == V4L2_PIX_FMT_P012M)
+		return initP012Capture(format);
+#endif
 	ret=dec->setCapturePlaneFormat(format.fmt.pix_mp.pixelformat,format.fmt.pix_mp.width,format.fmt.pix_mp.height);
 	if (ret < 0) return false;
 
@@ -284,10 +387,9 @@ bool nvmpi_dec_ctx::initDecoderCapturePlane(v4l2_format &format)
 
 	if (dec->capture_plane.reqbufs(V4L2_MEMORY_DMABUF, numberCaptureBuffers) < 0 ||
 	    dec->capture_plane.getNumBuffers() < (unsigned)minimumDecoderCaptureBuffers ||
-	    dec->capture_plane.getNumBuffers() > (unsigned)numberCaptureBuffers ||
-	    dec->capture_plane.setStreamStatus(true) < 0)
+	    dec->capture_plane.getNumBuffers() > (unsigned)numberCaptureBuffers)
 		return false;
-	return requeueDecoderCapturePlane() == 0;
+	return startCaptureQueue();
 }
 
 //Enqueue every CAPTURE-plane buffer to the decoder (all of them are empty:
@@ -309,8 +411,7 @@ int nvmpi_dec_ctx::requeueDecoderCapturePlane()
 		v4l2_buf.index = i;
 		v4l2_buf.m.planes = planes;
 		v4l2_buf.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
-		v4l2_buf.memory = V4L2_MEMORY_DMABUF;
-		v4l2_buf.m.planes[0].m.fd = dmaBufferFileDescriptor[i];
+		if (!driver_capture) v4l2_buf.m.planes[0].m.fd = dmaBufferFileDescriptor[i];
 
 		ret = dec->capture_plane.qBuffer(v4l2_buf, NULL);
 		if (ret < 0) {
@@ -341,7 +442,7 @@ bool nvmpi_dec_ctx::deinitDecoderCapturePlane()
 	// bypass deinitPlane() — it calls waitForDQThread() which touches MMAPI
 	// DQ thread state the decoder never uses (we use std::thread instead);
 	// for DMABUF the only work deinitPlane() does beyond that is reqbufs(0)
-	if (dec->capture_plane.reqbufs(V4L2_MEMORY_DMABUF, 0) < 0) return false;
+	if (dec->capture_plane.reqbufs(driver_capture ? V4L2_MEMORY_MMAP : V4L2_MEMORY_DMABUF, 0) < 0) return false;
 	destroyCaptureSurfaces();
 	return true;
 }
@@ -353,11 +454,19 @@ void nvmpi_dec_ctx::destroyCaptureSurfaces()
 	{
 		if (dmaBufferFileDescriptor[index] >= 0)
 		{
-			ret = NvBufferDestroy(dmaBufferFileDescriptor[index]);
-			TEST_ERROR(ret < 0, "Failed to Destroy NvBuffer", ret);
+			// nvv4l2 closes its MMAP exports inside REQBUFS(0) or
+			// device close. Only imported allocations belong to us.
+			if (!driver_capture) {
+				ret = NvBufferDestroy(dmaBufferFileDescriptor[index]);
+				TEST_ERROR(ret < 0, "Failed to Destroy NvBuffer", ret);
+			}
+#ifdef WITH_NVUTILS
+			dmaBufferSurface[index] = nullptr;
+#endif
 			dmaBufferFileDescriptor[index] = -1;
 		}
 	}
 	numberCaptureBuffers = 0;
+	driver_capture = false;
 	return;
 }

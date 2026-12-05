@@ -160,6 +160,11 @@ struct nvmpi_dec_ctx : nvmpictx
 
 	//dmabuf fds of the CAPTURE-plane buffers the decoder writes into
 	int dmaBufferFileDescriptor[MAX_BUFFERS];
+	bool driver_capture = false;
+	bool startCaptureQueue();
+#ifdef WITH_NVUTILS
+	bool initP012Capture(const v4l2_format &format);
+#endif
 
 #ifdef WITH_NVUTILS
 	//NvBufSurface views of the fds above (needed by NvBufSurfTransform)
