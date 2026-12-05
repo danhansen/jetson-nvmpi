@@ -7,8 +7,7 @@
  * It implements exactly the interface libnvmpi calls: createJPEGDecoder,
  * decodeToFd, the destructor, plus decodeToBuffer so the class links
  * (decodeToBuffer fails: libnvmpi never uses it). disableMjpegDecode is
- * deliberately absent: libnvmpi never calls it and the R35 (JP5) header
- * does not declare it, so defining it breaks the JP5 build.
+ * present only when the installed SDK declares the still-image selector.
  *
  * decodeToFd models what libnvjpeg does, because libnvmpi's lifetime rules
  * (nvmpi_dec_jpeg_fd.cpp) exist for these properties:
@@ -172,3 +171,7 @@ int NvJPEGDecoder::decodeToBuffer(NvBuffer ** /* buffer */,
 {
 	return -1;
 }
+
+#ifdef NVMPI_HAS_STILL_JPEG_MODE
+void NvJPEGDecoder::disableMjpegDecode() {}
+#endif

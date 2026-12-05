@@ -123,11 +123,8 @@ int nvmpi_jpeg_decoder_put_packet(nvmpictx* handle, nvPacket* packet)
 	int decode_fd = -1;
 	uint32_t pixfmt = 0, width = 0, height = 0;
 
-	int ret = ctx->jpegdec->decodeToFd(
-		decode_fd,
-		packet->payload,
-		packet->payload_size,
-		pixfmt, width, height);
+	std::unique_ptr<NvJPEGDecoder> still;
+	int ret = jpegDecodePacket(ctx, packet, still, decode_fd, pixfmt, width, height);
 
 	if (ret != 0) {
 		NVMPI_LOG_SUB(NVMPI_LOG_ERROR, "jpeg", "decodeToFd failed");
@@ -176,9 +173,9 @@ int nvmpi_jpeg_decoder_put_packet(nvmpictx* handle, nvPacket* packet)
 		return -1;
 	}
 	pthread_mutex_lock(&nvmpi_transform_mutex);
-	NvBufSurfTransformSetSessionParams(&(ctx->session));
-	ret = NvBufSurfTransform(decode_surface, fb->dst_dma_surface,
-	                         &(ctx->transform_params));
+	ret = NvBufSurfTransformSetSessionParams(&(ctx->session));
+	if (!ret) ret = jpegTransformSurface(decode_surface, fb->dst_dma_surface,
+	                         &(ctx->transform_params), bool(still));
 	pthread_mutex_unlock(&nvmpi_transform_mutex);
 #else
 	pthread_mutex_lock(&nvmpi_transform_mutex);

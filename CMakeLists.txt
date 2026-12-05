@@ -222,6 +222,7 @@ set(NVMPI_SRC
     ${CMAKE_CURRENT_SOURCE_DIR}/src/nvmpi_dec_jpeg_fd.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/nvmpi_dec_jpeg_fd_util.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/nvmpi_jpeg_sof.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/nvmpi_jpeg_tables.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/nvmpi_enc_jpeg.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/nvmpi_enc_jpeg_buf.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/nvmpi_enc_jpeg_fd.cpp
@@ -266,6 +267,13 @@ set(NVMPI_SRC ${NVMPI_SRC} ${JETSON_MULTIMEDIA_API_SRC})
 option(NVMPI_FORCE_NO_AV1 "Test only: build as if V4L2_PIX_FMT_AV1 were missing (AV1 decode create returns NULL)." OFF)
 include(CheckCXXSourceCompiles)
 set(CMAKE_REQUIRED_INCLUDES ${NVMPI_INCLUDE_DIRS})
+check_cxx_source_compiles("
+#include <NvJpegDecoder.h>
+int main() { return sizeof(&NvJPEGDecoder::disableMjpegDecode) == 0; }"
+    NVMPI_HAS_STILL_JPEG_MODE)
+if(NVMPI_HAS_STILL_JPEG_MODE)
+    add_definitions(-DNVMPI_HAS_STILL_JPEG_MODE)
+endif()
 check_cxx_source_compiles("
 #include <linux/videodev2.h>
 #include \"v4l2_nv_extensions.h\"

@@ -23,6 +23,93 @@
  * separate translation unit.
  */
 #include "nvmpi_dec_jpeg_internal.h"
+#include "nvmpi_jpeg_sof.h"
+#include <stdexcept>
+
+#ifdef WITH_NVUTILS
+int jpegTransformSurface(NvBufSurface *src, NvBufSurface *dst, NvBufSurfTransformParams *params,
+                         bool still)
+{
+	// NVJPG returns full-range samples in a surface labelled limited YUYV.
+	// VIC inspects the backing allocation, so changing a descriptor copy alone
+	// still expands the values twice. Stage only this layout as actual YUYV_ER.
+	if (!still || !src->surfaceList || src->surfaceList[0].colorFormat != NVBUF_COLOR_FORMAT_YUYV)
+		return NvBufSurfTransform(src, dst, params);
+
+	const auto &s = src->surfaceList[0];
+	const auto &plane = s.planeParams;
+	if (src->batchSize != 1 || !s.width || !s.height || s.width > NVJPEG_MAX_DIM ||
+	    s.height > NVJPEG_MAX_DIM || plane.num_planes != 1 || plane.bytesPerPix[0] != 2 ||
+	    size_t(s.width) * 2 > plane.pitch[0] ||
+	    size_t(s.height) * plane.pitch[0] > plane.psize[0])
+		return -1;
+
+	NvBufSurfaceCreateParams spec{};
+	spec.width = s.width;
+	spec.height = s.height;
+	spec.colorFormat = NVBUF_COLOR_FORMAT_YUYV_ER;
+	spec.layout = NVBUF_LAYOUT_PITCH;
+	spec.memType = NVBUF_MEM_SURFACE_ARRAY;
+	NvBufSurface *allocation = nullptr;
+	if (NvBufSurfaceCreate(&allocation, 1, &spec) != 0)
+		return -1;
+	std::unique_ptr<NvBufSurface, decltype(&NvBufSurfaceDestroy)> er(allocation, NvBufSurfaceDestroy);
+	std::unique_ptr<unsigned char[]> raw(new (std::nothrow) unsigned char[plane.psize[0]]);
+	if (!raw || NvBufSurface2Raw(src, 0, 0, s.width, s.height, raw.get()) != 0 ||
+	    Raw2NvBufSurface(raw.get(), 0, 0, s.width, s.height, er.get()) != 0)
+		return -1;
+	er->numFilled = 1;
+	return NvBufSurfTransform(er.get(), dst, params);
+}
+#endif
+
+int jpegDecodePacket(nvmpictx_jpeg *ctx, const nvPacket *packet,
+                     std::unique_ptr<NvJPEGDecoder> &still, int &fd,
+                     uint32_t &fmt, uint32_t &w, uint32_t &h)
+{
+	auto *decoder = ctx->jpegdec;
+	auto *data = packet->payload;
+	size_t size = packet->payload_size;
+#ifdef NVMPI_HAS_STILL_JPEG_MODE
+	bool vertical = false;
+	nvmpi_jpeg_scan_sof(data, size, nullptr, nullptr, nullptr, &vertical);
+	jpeg_tables updates;
+	std::vector<unsigned char> normalized;
+	try {
+		if (!jpegPrepareTables(data, size, vertical || ctx->used_still, ctx->tables, updates, normalized)) {
+			NVMPI_LOG_SUB(NVMPI_LOG_ERROR, "jpeg", "cannot reconstruct a complete sequential JPEG scan");
+			return -1;
+		}
+	} catch (const std::bad_alloc &) {
+		return -1;
+	} catch (const std::length_error &) {
+		return -1;
+	}
+	if (!normalized.empty()) {
+		data = normalized.data();
+		size = normalized.size();
+	}
+	if (vertical) {
+		// Reusing the still engine repeats its first picture. Keep this
+		// packet's decoder alive until the caller completes the VIC copy.
+		still.reset(NvJPEGDecoder::createJPEGDecoder("jpeg-still"));
+		if (!still) return -1;
+		still->disableMjpegDecode();
+		decoder = still.get();
+	}
+#else
+	(void)still;
+#endif
+	int rc = decoder->decodeToFd(fd, data, size, fmt, w, h);
+#ifdef NVMPI_HAS_STILL_JPEG_MODE
+	if (!rc) {
+		ctx->used_still |= vertical;
+		for (size_t i=0; i<updates.size(); ++i)
+			if (!updates[i].empty()) ctx->tables[i].swap(updates[i]);
+	}
+#endif
+	return rc;
+}
 
 /* ------------------------------------------------------------------ */
 /* Frame pool management (mirrors nvmpi_dec_api.cpp patterns)          */

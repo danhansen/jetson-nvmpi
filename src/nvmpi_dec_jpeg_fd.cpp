@@ -203,8 +203,8 @@ int jpegFdPutPacket(nvmpictx_jpeg *ctx, nvPacket *packet)
 	uint32_t pixfmt = 0, w = 0, h = 0;
 	/* decode_fd belongs to libnvjpeg and is overwritten by its next decode:
 	 * used only as VIC source here, never exposed, never destroyed. */
-	int ret = ctx->jpegdec->decodeToFd(decode_fd, packet->payload,
-	                                   packet->payload_size, pixfmt, w, h);
+	std::unique_ptr<NvJPEGDecoder> still;
+	int ret = jpegDecodePacket(ctx, packet, still, decode_fd, pixfmt, w, h);
 	if (ret != 0) {
 		NVMPI_LOG_SUB(NVMPI_LOG_ERROR, "jpeg", "decodeToFd failed");
 		goto fail;
@@ -265,8 +265,8 @@ int jpegFdPutPacket(nvmpictx_jpeg *ctx, nvPacket *packet)
 		/* Global lock: concurrent NvBufSurfTransform calls deadlock the
 		 * Tegra driver (see nvmpi_vic.cpp). Held for the transform only. */
 		pthread_mutex_lock(&nvmpi_transform_mutex);
-		NvBufSurfTransformSetSessionParams(&sess);
-		ret = NvBufSurfTransform(src, fb->dst_dma_surface, &tp);
+		ret = NvBufSurfTransformSetSessionParams(&sess);
+		if (!ret) ret = jpegTransformSurface(src, fb->dst_dma_surface, &tp, bool(still));
 		pthread_mutex_unlock(&nvmpi_transform_mutex);
 		if (ret != 0) {
 			NVMPI_LOG_SUB(NVMPI_LOG_ERROR, "jpeg", "VIC transform failed");

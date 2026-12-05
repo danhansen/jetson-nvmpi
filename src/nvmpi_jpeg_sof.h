@@ -17,4 +17,4 @@ enum nvmpi_jpeg_sof_result {
  * On OK / COMPONENTS fills *comps, *width, *height (any may be NULL). */
 nvmpi_jpeg_sof_result nvmpi_jpeg_scan_sof(const unsigned char *d, unsigned long size,
                                           unsigned *comps, unsigned *width,
-                                          unsigned *height);
+                                          unsigned *height, bool *vertical422 = nullptr);

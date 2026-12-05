@@ -39,6 +39,23 @@ int main(void)
     CHECK(scan(base, &c, &w, &h) == NVMPI_SOF_OK);
     CHECK(c == 3 && w == 33 && h == 17);
 
+    /* Detect only vertical sampling with a complete component list. */
+    {
+        Buf jpeg = base;
+        size_t pos = static_cast<size_t>(find_marker(jpeg, 0xC0)) + 2;
+        bool vertical = true;
+        nvmpi_jpeg_scan_sof(jpeg.data(), jpeg.size(), nullptr, nullptr, nullptr, &vertical);
+        CHECK(!vertical);
+        jpeg[pos + 9] = 0x12;
+        nvmpi_jpeg_scan_sof(jpeg.data(), jpeg.size(), nullptr, nullptr, nullptr, &vertical);
+        CHECK(vertical);
+        nvmpi_jpeg_scan_sof(jpeg.data(), pos + 16, nullptr, nullptr, nullptr, &vertical);
+        CHECK(!vertical);
+        jpeg[pos + 12] = 0x12;
+        nvmpi_jpeg_scan_sof(jpeg.data(), jpeg.size(), nullptr, nullptr, nullptr, &vertical);
+        CHECK(!vertical);
+    }
+
     /* Progressive and grayscale are rejected with their own reasons. */
     CHECK(scan(mk(sof_prog_jpg, sof_prog_jpg_len)) == NVMPI_SOF_PROGRESSIVE);
     c = 99;

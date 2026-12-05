@@ -19,6 +19,8 @@
 #include "NVMPI_bufPool.hpp"
 #include "nvmpi_frame_buffer.hpp"
 #include <vector>
+#include <memory>
+#include "nvmpi_jpeg_tables.h"
 #include "nvmpi_log.h"
 #include <atomic>
 #include <cstring>
@@ -42,6 +44,15 @@
 
 /* Zero-copy (DMA-BUF) output state, defined in nvmpi_dec_jpeg_fd.cpp. */
 struct jpeg_fd_state;
+#ifdef WITH_NVUTILS
+int jpegTransformSurface(NvBufSurface *src, NvBufSurface *dst, NvBufSurfTransformParams *params,
+                         bool still);
+#endif
+
+struct nvmpictx_jpeg;
+int jpegDecodePacket(nvmpictx_jpeg *ctx, const nvPacket *packet,
+                     std::unique_ptr<NvJPEGDecoder> &still, int &fd,
+                     uint32_t &fmt, uint32_t &w, uint32_t &h);
 
 /*
  * JPEG decoder context.
@@ -57,6 +68,8 @@ struct nvmpictx_jpeg
 {
 	/* Allocated by nvmpi_create_jpeg_decoder(); freed in close(). */
 	NvJPEGDecoder *jpegdec{nullptr};
+	jpeg_tables tables;
+	bool used_still{false};
 
 	/* Set on EOS (zero-size packet) or fatal error. */
 	std::atomic<bool> eos{false};

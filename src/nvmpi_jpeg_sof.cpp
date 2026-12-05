@@ -5,9 +5,10 @@
 
 nvmpi_jpeg_sof_result nvmpi_jpeg_scan_sof(const unsigned char *d, unsigned long size,
                                           unsigned *comps, unsigned *width,
-                                          unsigned *height)
+                                          unsigned *height, bool *vertical422)
 {
 	unsigned long pos = 0;
+	if (vertical422) *vertical422 = false;
 	if (!d)
 		return NVMPI_SOF_MALFORMED;
 	while (pos + 1 < size) {
@@ -30,6 +31,10 @@ nvmpi_jpeg_sof_result nvmpi_jpeg_scan_sof(const unsigned char *d, unsigned long 
 			unsigned h = ((unsigned)d[pos + 3] << 8) | d[pos + 4];
 			unsigned w = ((unsigned)d[pos + 5] << 8) | d[pos + 6];
 			unsigned nf = d[pos + 7];
+			if (vertical422 && nf == 3 && size - pos >= 17 &&
+			    (((unsigned)d[pos] << 8) | d[pos + 1]) == 17)
+				*vertical422 = d[pos + 9] == 0x12 && d[pos + 12] == 0x11 &&
+				               d[pos + 15] == 0x11;
 			if (comps) *comps = nf;
 			if (width) *width = w;
 			if (height) *height = h;
